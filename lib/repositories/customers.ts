@@ -29,6 +29,7 @@ import {
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { capsOf } from "@/lib/repositories/permissions";
 
 // ------------------------------------------------- configurações de venda
 function shapeSettings(r: any): SalesSettings & {
@@ -315,17 +316,27 @@ export async function listCustomers(
 ) {
   return db.asUser(ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
+    const caps = capsOf(tx);
     const digits = o.q.replace(/\D/g, "");
     const params: unknown[] = [ctx.companyId, `%${o.q}%`, digits];
-    let where = `c.company_id=$1 and c.deleted_at is null and (
-      c.name ilike $2 or coalesce(c.legal_name,'') ilike $2
-      or exists (select 1 from unnest(c.tags) t where t ilike $2)
-      or ($3 <> '' and coalesce(c.document,'') like '%' || $3 || '%')
-      or exists (select 1 from public.customer_contacts ct
+    // Matriz: busca não vira oráculo de documento/contato/nome
+    // para quem não pode ver esses dados.
+    const nameSearch = caps?.customerNames
+      ? `c.name ilike $2 or coalesce(c.legal_name,'') ilike $2 or `
+      : "";
+    const docSearch = caps?.personalData
+      ? `or ($3 <> '' and coalesce(c.document,'') like '%' || $3 || '%') `
+      : "or ($3 <> '' and false) ";
+    const contactSearch = caps?.contacts
+      ? `or exists (select 1 from public.customer_contacts ct
         where ct.company_id=c.company_id and ct.customer_id=c.id
           and ct.deleted_at is null
           and (ct.normalized_value ilike $2
-            or ($3 <> '' and ct.normalized_value like '%' || $3 || '%'))))`;
+            or ($3 <> '' and ct.normalized_value like '%' || $3 || '%')))`
+      : "";
+    let where = `c.company_id=$1 and c.deleted_at is null and (
+      ${nameSearch}exists (select 1 from unnest(c.tags) t where t ilike $2)
+      ${docSearch}${contactSearch})`;
     if (o.status) { params.push(o.status); where += ` and c.status=$${params.length}`; }
     if (o.source) { params.push(o.source); where += ` and c.source=$${params.length}`; }
     const total = Number((await tx.query<{ total: string }>(
@@ -475,7 +486,7 @@ export async function checkCustomerDuplicates(
     excludeCustomerId?: string | null },
 ) {
   return db.asUser(ctx.userId, async (tx) => {
-    await roleOf(tx, ctx);
+    requireWrite(await roleOf(tx, ctx));
     const doc = validateDocument(data.document ?? null, null);
     const contacts = (data.contacts ?? []).flatMap((c) => {
       const n = normalizeContactValue(c.kind as never, c.value);
@@ -516,7 +527,19 @@ export async function saveCustomer(
       const role = await roleOf(tx, ctx);
       requireWrite(role);
 
-      const doc = validateDocument(data.document ?? null, data.personType);
+      // Matriz: quem não vê documento (member) edita com a
+      // máscara na tela; máscara/vazio preserva o documento
+      // gravado em vez de apagar ou recusar a edição.
+      let effectiveDocument = data.document ?? null;
+      if (id && !capsOf(tx)?.personalData
+        && (!effectiveDocument || effectiveDocument.includes("*"))) {
+        const cur = (await tx.query(
+          `select document from public.customers
+           where company_id=$1 and id=$2 and deleted_at is null`,
+          [ctx.companyId, id])).rows[0] as any;
+        effectiveDocument = cur?.document ?? null;
+      }
+      const doc = validateDocument(effectiveDocument, data.personType);
       if (!doc.valid) {
         throw new ApiError(400, "documento_invalido", doc.error);
       }
@@ -626,7 +649,11 @@ export async function saveCustomer(
         doc.personType ?? data.personType, data.name,
         data.legalName?.trim() || null, doc.normalized, data.status,
         data.source, data.birthdayMonth ?? null, data.birthdayDay ?? null,
-        data.birthdayYear ?? null, data.preferences?.trim() || null,
+        // Ano de nascimento é dado pessoal: member preserva o
+        // gravado quando a tela não o mostra.
+        data.birthdayYear
+          ?? (capsOf(tx)?.personalData
+            ? null : (existing?.birthday_year ?? null)), data.preferences?.trim() || null,
         data.dietaryRestrictions?.trim() || null,
         data.notes?.trim() || null, normalizeTags(data.tags),
         consentAt, consentAt ? consentSource : null, privacyAckAt,

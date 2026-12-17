@@ -48,6 +48,7 @@ import {
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { requireFinancial } from "@/lib/repositories/permissions";
 import {
   ENTRY_SELECT, SETTLEMENT_SELECT, centsOf, checkCategoryTx,
   ensureCategoriesTx, entryTx, financeToday, mapFinanceDbError,
@@ -296,6 +297,7 @@ export async function listInstallmentGroups(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const rows = (await tx.query(
         `select id from public.financial_installment_groups
          where company_id=$1 order by created_at desc limit 100`,
@@ -313,6 +315,7 @@ export async function getInstallmentGroup(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const group = await groupTx(tx, ctx, id);
       if (!group) throw new ApiError(404, "nao_encontrado");
       return { role, ...group };
@@ -563,6 +566,7 @@ export async function listRecurringRules(db: Database, ctx: Ctx) {
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const rows = (await tx.query(
         `${RULE_SELECT} where r.company_id=$1
          order by r.status, r.description`, [ctx.companyId])).rows as any[];
@@ -922,6 +926,7 @@ export async function listStatementImports(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const params: unknown[] = [ctx.companyId];
       let where = "i.company_id=$1";
       if (accountId) {
@@ -948,6 +953,7 @@ export async function getReconciliation(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const accounts = (await tx.query(
         `select a.id, a.name, a.kind, a.is_active, b.balance
          from public.financial_accounts a

@@ -48,6 +48,7 @@ import {
 import {
   audit, requireAdmin, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { requireFinancial } from "@/lib/repositories/permissions";
 import {
   centsOf, ensureCategoriesTx, insertReversalTx,
   mapFinanceDbError, payloadHash, settlementTx,
@@ -363,6 +364,7 @@ async function reportTx(
   readOnly = false,
 ) {
   const role = await roleOf(tx, ctx);
+  requireFinancial(tx); // matriz: relatório/CSV financeiro só com liberação
   // IA (somente leitura) não cria categoria ao consultar; a
   // tela continua garantindo as categorias de sistema.
   if (!readOnly) await ensureCategoriesTx(tx, ctx);
@@ -857,6 +859,7 @@ export async function listFinancePeriodClosings(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: fechamento/saldos só com liberação
       const timezone = await companyTimezoneTx(tx, ctx);
       const rows = (await tx.query(
         `select * from public.financial_period_closings

@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { applyMatrix } from "@/lib/repositories/permissions";
 
 export const DEV_COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -46,9 +47,14 @@ export class Database {
     await this.ready;
     return this.pg.transaction(async (tx) => {
       await tx.query(`select set_config('app.user_id', $1, true)`, [userId]);
+      await tx.query(`select set_config('app.actor_kind', 'membro', true)`);
+      await tx.query(`select set_config('app.company_id', '', true)`);
       await tx.exec(`set local role authenticated`);
       const wrapped: Tx = { query: async (sql, params) => (await tx.query(sql, params as never[])) as QueryResult<never> };
-      return fn(wrapped);
+      // Matriz única de leitura (Etapa 1): o shape que sai da
+      // transação interna já vem omitido/mascarado conforme o
+      // papel + liberações resolvidos por roleOf nesta transação.
+      return applyMatrix(wrapped, await fn(wrapped));
     });
   }
   async queryAs<T = Record<string, unknown>>(userId: string, sql: string, params?: unknown[]): Promise<QueryResult<T>> {
@@ -63,6 +69,9 @@ export class Database {
   async asAnon<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     await this.ready;
     return this.pg.transaction(async (tx) => {
+      await tx.query(`select set_config('app.user_id', '', true)`);
+      await tx.query(`select set_config('app.actor_kind', '', true)`);
+      await tx.query(`select set_config('app.company_id', '', true)`);
       await tx.exec(`set local role anon`);
       const wrapped: Tx = { query: async (sql, params) => (await tx.query(sql, params as never[])) as QueryResult<never> };
       return fn(wrapped);
@@ -72,20 +81,35 @@ export class Database {
     return this.asAnon((tx) => tx.query<T>(sql, params));
   }
   /**
-   * Transação do servidor da loja (Fase 9, etapa 2): escrita do
-   * visitante (cotação/checkout/acompanhamento) como papel
-   * `storefront_server` com ator explícito `loja`. A empresa é
-   * resolvida pelo slug no repositório, nunca pelo navegador nem
-   * pelo contexto de desenvolvimento; nenhum usuário falso da
-   * equipe é assumido (app.user_id fica vazio). Na camada
-   * comercial, isto vira a chave de servidor/RPC protegida.
+   * Transação do servidor da loja (Fase 9, etapa 2; escopo no
+   * banco na Etapa 1): escrita do visitante
+   * (cotação/checkout/acompanhamento) como papel
+   * `storefront_server` com ator explícito `loja` E empresa do
+   * contexto (`app.company_id`), setada antes de assumir o
+   * papel. A empresa é resolvida pelo slug no servidor (função
+   * pública de resolução), nunca pelo navegador nem pelo
+   * contexto de desenvolvimento; nenhum usuário falso da equipe
+   * é assumido (app.user_id fica vazio). Sem companyId válido
+   * não há transação da loja: as policies exigem o contexto.
+   * Na camada comercial, isto vira a chave de servidor/RPC
+   * protegida com as mesmas claims por transação.
    */
-  async asStorefrontServer<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  async asStorefrontServer<T>(
+    companyId: string, fn: (tx: Tx) => Promise<T>,
+  ): Promise<T> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+        .test(companyId ?? "")) {
+      throw new Error(
+        "asStorefrontServer exige companyId resolvido pelo slug");
+    }
     await this.ready;
     return this.pg.transaction(async (tx) => {
       await tx.query(`select set_config('app.user_id', '', true)`);
       await tx.query(
         `select set_config('app.actor_kind', 'loja', true)`);
+      await tx.query(
+        `select set_config('app.company_id', $1, true)`,
+        [companyId]);
       await tx.exec(`set local role storefront_server`);
       const wrapped: Tx = { query: async (sql, params) => (await tx.query(sql, params as never[])) as QueryResult<never> };
       return fn(wrapped);

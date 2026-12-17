@@ -164,21 +164,23 @@ export default function Stock() {
     const isEntry = opKind === "entrada_manual"
       || (opKind === "ajuste_inventario" && opForm.direction === "mais");
     const delta = isEntry ? qtyBase : -qtyBase;
-    let avgAfter = opItem.averageUnitCost;
+    let avgAfter = opItem.averageUnitCost ?? null;
     if (opKind === "entrada_manual" && opForm.unitCost !== "") {
       const costBase = (Number(opForm.unitCost) * qty) / qtyBase;
       const oldQty = opItem.qtyOnHand;
-      avgAfter = oldQty + qtyBase > 0
-        ? (oldQty * opItem.averageUnitCost + qtyBase * costBase)
-          / (oldQty + qtyBase)
-        : opItem.averageUnitCost;
+      avgAfter = opItem.averageUnitCost == null ? null
+        : oldQty + qtyBase > 0
+          ? (oldQty * opItem.averageUnitCost + qtyBase * costBase)
+            / (oldQty + qtyBase)
+          : opItem.averageUnitCost;
     }
     return {
       qtyBase, delta,
       physicalAfter: opItem.qtyOnHand + delta,
       availableAfter: opItem.qtyAvailable + delta,
       avgAfter,
-      exitValue: delta < 0 ? Math.abs(delta) * opItem.averageUnitCost : null,
+      exitValue: delta < 0 && opItem.averageUnitCost != null
+        ? Math.abs(delta) * opItem.averageUnitCost : null,
     };
   }, [opItem, opForm, opKind]);
 
@@ -342,7 +344,7 @@ export default function Stock() {
           <p className="mb-3 text-sm opacity-75">
             Disponível {fmtQty(opItem.qtyAvailable)} {opItem.baseUnitCode} ·
             físico {fmtQty(opItem.qtyOnHand)} · reservado {fmtQty(opItem.qtyReserved)} ·
-            custo médio {opItem.averageUnitCostFormatted}/{opItem.baseUnitCode}
+            custo médio {opItem.averageUnitCostFormatted ?? "—"}/{opItem.baseUnitCode}
             {opItem.replacementUnitCostFormatted
               ? ` · reposição ${opItem.replacementUnitCostFormatted}/${opItem.baseUnitCode}` : ""}
           </p>
@@ -473,7 +475,7 @@ export default function Stock() {
                 disponível {fmtQty(opItem.qtyAvailable)} → {fmtQty(preview.availableAfter)}
               </p>
               <p>
-                Custo médio {opItem.averageUnitCostFormatted} → {fmtBrl(preview.avgAfter)}/{opItem.baseUnitCode}
+                Custo médio {opItem.averageUnitCostFormatted ?? "—"} → {preview.avgAfter == null ? "—" : fmtBrl(preview.avgAfter)}/{opItem.baseUnitCode}
                 {preview.exitValue !== null
                   ? ` · valor da saída ${fmtBrl(preview.exitValue)}` : ""}
               </p>
@@ -567,10 +569,10 @@ export default function Stock() {
                 </div>
               </div>
               <p className="mt-1 text-sm opacity-75">
-                Custo médio {item.averageUnitCostFormatted}/{item.baseUnitCode}
+                Custo médio {item.averageUnitCostFormatted ?? "—"}/{item.baseUnitCode}
                 {item.replacementUnitCostFormatted
                   ? ` · reposição ${item.replacementUnitCostFormatted}/${item.baseUnitCode}` : ""}
-                {` · valor em estoque ${item.totalValueFormatted}`}
+                {item.totalValueFormatted ? ` · valor em estoque ${item.totalValueFormatted}` : ""}
                 {item.nextExpiry ? ` · próximo vencimento ${item.nextExpiry}` : ""}
                 {item.preferredSupplierName
                   ? ` · fornecedor preferido ${item.preferredSupplierName}` : ""}

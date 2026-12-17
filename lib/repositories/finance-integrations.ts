@@ -44,6 +44,7 @@ import { ApiError } from "@/lib/validation";
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { requireFinancial } from "@/lib/repositories/permissions";
 
 export interface FinanceIntegrationOpts { now?: Date }
 const nowOf = (opts?: FinanceIntegrationOpts) => opts?.now ?? new Date();
@@ -2259,6 +2260,7 @@ export async function getFinanceIntegrationsStatus(
 ) {
   return db.asUser(ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
+    requireFinancial(tx); // matriz: status financeiro só com liberação
     await ensureCategoriesTx(tx, ctx);
     const events = (await tx.query(
       `select source_type, status, count(*) as total

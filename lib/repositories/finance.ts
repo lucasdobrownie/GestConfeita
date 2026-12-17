@@ -34,6 +34,7 @@ import {
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { requireFinancial } from "@/lib/repositories/permissions";
 
 export interface FinanceOpts {
   now?: Date;
@@ -534,6 +535,7 @@ export async function listFinanceEntries(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const page = o.page ?? 1;
       const pageSize = o.pageSize ?? 50;
       const params: unknown[] = [ctx.companyId, `%${o.q ?? ""}%`];
@@ -576,6 +578,7 @@ export async function getFinanceEntry(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const entry = await entryTx(tx, ctx, id);
       if (!entry) throw new ApiError(404, "nao_encontrado");
       const allocations = (await tx.query(
@@ -822,6 +825,7 @@ export async function listFinanceSettlements(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const page = o.page ?? 1;
       const pageSize = o.pageSize ?? 50;
       const params: unknown[] = [ctx.companyId];
@@ -852,6 +856,7 @@ export async function getFinanceSettlement(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const settlement = await settlementTx(tx, ctx, id);
       if (!settlement) throw new ApiError(404, "nao_encontrado");
       return { role, ...settlement };
@@ -1370,6 +1375,7 @@ export async function listFinanceTransfers(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const page = o.page ?? 1;
       const pageSize = o.pageSize ?? 50;
       const total = Number((await tx.query(
@@ -1402,6 +1408,7 @@ export async function getFinanceOverview(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       await ensureCategoriesTx(tx, ctx);
       // Etapa 3: quem pode escrever dispara a geração idempotente
       // das recorrências até o horizonte e a sincronização das
@@ -1496,6 +1503,7 @@ export async function getFinanceCashFlow(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const today = financeToday(nowOf(opts));
       const params: unknown[] = [ctx.companyId];
       let where = `company_id=$1`;

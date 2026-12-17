@@ -23,6 +23,8 @@
  *   invertido.
  */
 
+import { permissionsFor } from "@/lib/domain/permissions";
+
 export class AnalyticsError extends Error {
   readonly status = 400;
   constructor(public code: string, message: string) {
@@ -359,28 +361,16 @@ export function analyticsPermissions(
   role: string,
   settings?: Partial<AnalyticsSettings> | null,
 ): AnalyticsPermissions {
-  const memberCommercial = settings?.memberCommercial
-    ?? DEFAULT_ANALYTICS_SETTINGS.memberCommercial;
-  const memberFinancial = settings?.memberFinancial
-    ?? DEFAULT_ANALYTICS_SETTINGS.memberFinancial;
-  const viewerOperational = settings?.viewerOperational
-    ?? DEFAULT_ANALYTICS_SETTINGS.viewerOperational;
-  switch (role) {
-    case "owner":
-    case "admin":
-      return { operational: true, commercial: true, financial: true,
-        customerNames: true, canConfigure: true };
-    case "member":
-      return { operational: true, commercial: memberCommercial,
-        financial: memberFinancial, customerNames: true,
-        canConfigure: false };
-    case "viewer":
-      return { operational: viewerOperational, commercial: false,
-        financial: false, customerNames: false, canConfigure: false };
-    default:
-      return { operational: false, commercial: false, financial: false,
-        customerNames: false, canConfigure: false };
-  }
+  // Etapa 1: deriva da matriz única (domain/permissions), com a
+  // mesma assinatura e o mesmo comportamento aprovado na Fase 8.
+  const caps = permissionsFor(role, settings);
+  return {
+    operational: caps.operational,
+    commercial: caps.commercial,
+    financial: caps.financial,
+    customerNames: caps.customerNames,
+    canConfigure: caps.canConfigure,
+  };
 }
 
 // ------------------------------------------------------------------ metas

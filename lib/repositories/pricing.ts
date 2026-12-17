@@ -2,6 +2,9 @@ import type { Database, Tx } from "@/lib/db/client";
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import {
+  capsOf, requireCommercial, requireCosts,
+} from "@/lib/repositories/permissions";
 import { loadVersionNode, serializeRecipeCost } from "@/lib/repositories/recipes";
 import { Dec } from "@/lib/domain/decimal";
 import {
@@ -432,6 +435,7 @@ async function insertSettingTx(
 export async function listPricingSettings(db: Database, ctx: Ctx) {
   return run(db, ctx, async (tx) => {
     const role = await roleOf(tx, ctx);
+    requireCosts(tx); // matriz: parâmetros de precificação
     const rows = (await tx.query(
       `select * from public.pricing_settings where company_id=$1
        order by version_number desc`, [ctx.companyId])).rows as any[];
@@ -457,6 +461,7 @@ export async function listPricingSettings(db: Database, ctx: Ctx) {
 export async function getPricingSetting(db: Database, ctx: Ctx, id: string) {
   return run(db, ctx, async (tx) => {
     await roleOf(tx, ctx);
+    requireCosts(tx); // matriz: parâmetros de precificação
     return shapeSetting(await loadSettingBundle(tx, ctx, id));
   });
 }
@@ -1652,6 +1657,7 @@ export async function listVariantPriceHistory(
 ) {
   return run(db, ctx, async (tx) => {
     await roleOf(tx, ctx);
+    requireCommercial(tx); // matriz: histórico de preços
     await loadVariantRow(tx, ctx, variantId);
     const total = Number((await tx.query(
       `select count(*) total from public.product_variant_price_history
@@ -1691,6 +1697,7 @@ export async function listVariantPricingSnapshots(
 ) {
   return run(db, ctx, async (tx) => {
     await roleOf(tx, ctx);
+    requireCosts(tx); // matriz: snapshot de custo/margem
     await loadVariantRow(tx, ctx, variantId);
     const total = Number((await tx.query(
       `select count(*) total from public.pricing_snapshots
@@ -1944,11 +1951,20 @@ export async function pricingReport(
     const total = sorted.length;
     const items = sorted.slice(
       (query.page - 1) * query.pageSize, query.page * query.pageSize);
+    // Sem liberação de custos, nem o estado derivado do custo
+    // ("abaixo do custo") nem o resumo por estado vazam.
+    const visibleItems = capsOf(tx)?.costs ? items
+      : items.map((item: any) => {
+          const { state, states, stateLabel, stateLabels,
+            pendingReviews, ...rest } = item;
+          return rest;
+        });
     return {
       role,
-      items, total, page: query.page, pageSize: query.pageSize,
+      items: visibleItems, total, page: query.page,
+      pageSize: query.pageSize,
       pages: Math.max(1, Math.ceil(total / query.pageSize)),
-      summary,
+      summary: capsOf(tx)?.costs ? summary : {},
       hasActiveConfig: !!activeConfig,
       activeSettingId: activeConfig?.row.id ?? null,
       activeSettingVersion: activeConfig?.row.version_number ?? null,
@@ -1996,17 +2012,43 @@ export function pricingReportCsv(rows: Record<string, any>[]): string {
   return `\uFEFF${headers.map(csvCell).join(";")}\n${lines.join("\n")}\n`;
 }
 
+/** CSV mascarado da matriz: sem colunas de custo/margem/estado. */
+export function pricingReportCsvMasked(
+  rows: Record<string, any>[],
+): string {
+  const headers = [
+    "Produto", "Variação", "SKU",
+    "Preço atual (variação)", "Preço atual unitário",
+    "Ficha", "Versão da ficha",
+  ];
+  const lines = rows.map((r) => [
+    r.productName, r.variantName, r.sku ?? "",
+    csvNumber(r.currentPrice), csvNumber(r.unitCurrentPrice),
+    r.recipeName ?? "", r.recipeVersionNumber ?? "",
+  ].map(csvCell).join(";"));
+  return `\uFEFF${headers.map(csvCell).join(";")}\n${lines.join("\n")}\n`;
+}
+
 export async function pricingReportCsvExport(
   db: Database, ctx: Ctx, query: PricingReportQuery,
 ): Promise<string> {
   return run(db, ctx, async (tx) => {
     await roleOf(tx, ctx);
+    const caps = capsOf(tx);
+    if (!caps?.orderValues) {
+      throw new ApiError(403, "valores_restritos",
+        "CSV de precificação restrito a quem vê valores de venda.");
+    }
     const stateFilter = parseStateFilter(query.state);
     const { rows } = await pricingReportRowsTx(tx, ctx, query);
     const filtered = stateFilter.length
       ? rows.filter((r) => stateFilter.some((s) => r.states.includes(s)))
       : rows;
-    return pricingReportCsv(sortReportRows(filtered, query));
+    const sorted = sortReportRows(filtered, query);
+    // Sem liberação de custos: CSV mascarado, só produto/preço
+    // de venda/ficha — sem custo, margem, markup ou estado.
+    return caps.costs ? pricingReportCsv(sorted)
+      : pricingReportCsvMasked(sorted);
   });
 }
 

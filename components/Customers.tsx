@@ -447,11 +447,11 @@ export default function Customers() {
               </p>
               <p className="text-sm opacity-75">
                 Total comprado (entregues):{" "}
-                {detail.history.totalSpent.toLocaleString("pt-BR",
-                  { style: "currency", currency: "BRL" })}
+                {detail.history.totalSpent?.toLocaleString("pt-BR",
+                  { style: "currency", currency: "BRL" }) ?? "—"}
                 {" · "}Saldo em aberto:{" "}
-                {detail.history.openBalance.toLocaleString("pt-BR",
-                  { style: "currency", currency: "BRL" })}
+                {detail.history.openBalance?.toLocaleString("pt-BR",
+                  { style: "currency", currency: "BRL" }) ?? "—"}
                 {detail.history.lastOrderAt
                   ? ` · última encomenda em ${new Date(
                     detail.history.lastOrderAt)
@@ -459,8 +459,8 @@ export default function Customers() {
               </p>
               <p className="text-sm opacity-75">
                 Pago líquido:{" "}
-                {(detail.history.totalPaid ?? 0).toLocaleString("pt-BR",
-                  { style: "currency", currency: "BRL" })}
+                {detail.history.totalPaid?.toLocaleString("pt-BR",
+                  { style: "currency", currency: "BRL" }) ?? "—"}
                 {detail.history.refundPending > 0
                   ? ` · reembolso pendente ${detail.history.refundPending
                     .toLocaleString("pt-BR",
@@ -481,8 +481,8 @@ export default function Customers() {
                       {d.orderLabel ?? d.quoteLabel ?? "Rascunho"}
                     </a>
                     {" · "}{d.status}
-                    {" · "}{d.totalAmount.toLocaleString("pt-BR",
-                      { style: "currency", currency: "BRL" })}
+                    {" · "}{d.totalAmount?.toLocaleString("pt-BR",
+                      { style: "currency", currency: "BRL" }) ?? "—"}
                   </li>
                 ))}
               </ul>

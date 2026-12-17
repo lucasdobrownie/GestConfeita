@@ -4,6 +4,8 @@ import { Dec } from "@/lib/domain/decimal";
 import { convertQtyDec } from "@/lib/domain/recipe-cost";
 import { ApiError } from "@/lib/validation";
 import { formatDocument, validateDocument } from "@/lib/domain/stock";
+import { capsOf, resolveMatrix } from "@/lib/repositories/permissions";
+import { readStorageFile } from "@/lib/storage/local";
 
 /**
  * Contexto transacional. Caminho interno: userId do membro.
@@ -20,18 +22,25 @@ export interface Ctx {
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 export async function audit(tx: Tx, ctx: Ctx, action: string, entity: string, entityId: string | null, summary: unknown) {
+  // Etapa 1: INSERT direto em audit_logs foi revogado; o registro
+  // entra só por app.log_audit (SECURITY DEFINER), que deriva o
+  // ator do contexto — membro autenticado ou loja escopada à
+  // empresa — e recusa ator de outra empresa.
   const body = ctx.actorKind === "loja"
     ? { ...(summary as Record<string, unknown> ?? {}),
         actorKind: "loja" }
     : summary ?? {};
-  await tx.query(`insert into public.audit_logs(company_id, actor_user_id, action, entity, entity_id, summary) values ($1,$2,$3,$4,$5,$6::jsonb)`,
-    [ctx.companyId, ctx.userId, action, entity, entityId, JSON.stringify(body)]);
+  await tx.query(
+    `select app.log_audit($1, $2, $3, $4, $5::jsonb)`,
+    [ctx.companyId, action, entity, entityId,
+     JSON.stringify(body)]);
 }
 export async function roleOf(tx: Tx, ctx: Ctx): Promise<string> {
-  if (ctx.actorKind === "loja") return "loja";
-  const r = await tx.query<{ role: string }>(`select role from public.company_members where company_id=$1 and user_id=$2`, [ctx.companyId, ctx.userId]);
-  if (!r.rows.length) throw new ApiError(403, "sem_acesso_a_empresa");
-  return r.rows[0].role;
+  // Matriz única (Etapa 1): além do papel, resolve as liberações
+  // de analytics_settings uma vez por transação; o shape de saída
+  // é filtrado em db.asUser (applyMatrix). Loja: papel "loja",
+  // fora da matriz interna.
+  return (await resolveMatrix(tx, ctx)).role;
 }
 export function requireWrite(role: string) { if (role === "viewer") throw new ApiError(403, "somente_leitura"); }
 export function requireAdmin(role: string) { if (!["owner", "admin"].includes(role)) throw new ApiError(403, "requer_administrador"); }
@@ -61,6 +70,12 @@ export function mapDbError(e: unknown): never {
   if (/produto_tipo_em_uso/.test(msg)) throw new ApiError(409, "produto_tipo_em_uso", "Tipo do produto não muda depois de movimentação de estoque das variações.");
   if (/suppliers_document_uq/.test(msg)) throw new ApiError(409, "documento_duplicado", "Já existe fornecedor com este CPF/CNPJ nesta empresa.");
   if (/categoria_incompativel/.test(msg)) throw new ApiError(400, "categoria_incompativel", "A categoria escolhida não é do tipo certo para este cadastro.");
+  if (/ultimo_proprietario/.test(msg)) throw new ApiError(409, "ultimo_proprietario", "A empresa precisa de ao menos um proprietário.");
+  if (/somente_proprietario/.test(msg)) throw new ApiError(403, "somente_proprietario", "Somente o proprietário pode fazer esta alteração.");
+  if (/estoque_insuficiente/.test(msg)) throw new ApiError(409, "estoque_insuficiente", "Estoque disponível insuficiente para esta reserva.");
+  if (/contador_(invalido|imutavel)/.test(msg)) throw new ApiError(409, "contador_imutavel", "Contador de numeração não pode ser alterado diretamente.");
+  if (/horario_sobreposto/.test(msg)) throw new ApiError(409, "horario_sobreposto", "Horário sobreposto a outra faixa ativa da loja.");
+  if (/zona_sobreposta/.test(msg)) throw new ApiError(409, "zona_sobreposta", "Zona de entrega sobreposta a outra zona ativa.");
   if (/foreign key|violates/i.test(msg)) throw new ApiError(400, "vinculo_invalido", "Vínculo inválido ou de outra empresa.");
   throw e;
 }
@@ -138,10 +153,14 @@ export async function listSuppliers(db: Database, ctx: Ctx, o: { q: string; page
   return db.asUser(ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const digits = o.q.replace(/\D/g, "");
+    // Matriz: busca por documento só para quem vê documento.
+    const docSearch = capsOf(tx)?.personalData
+      ? `or ($3 <> '' and coalesce(s.document,'') like '%' || $3 || '%')`
+      : "or ($3 <> '' and false)";
     const where = `s.company_id=$1 and s.deleted_at is null
       and (s.name ilike $2 or coalesce(s.legal_name,'') ilike $2
            or coalesce(s.trade_name,'') ilike $2
-           or ($3 <> '' and coalesce(s.document,'') like '%' || $3 || '%'))`;
+           ${docSearch})`;
     const res = await paged<any>(tx,
       `select count(*) total from public.suppliers s where ${where}`,
       `${supplierSelect} where ${where} order by s.name limit $4 offset $5`,
@@ -177,8 +196,26 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
+      // Matriz: member edita fornecedor com documento mascarado;
+      // máscara/vazio preserva documento e inscrição gravados.
+      let effectiveDocument = data.document ?? null;
+      let effectiveStateRegistration = data.stateRegistration ?? null;
+      if (id && !capsOf(tx)?.personalData
+        && (!effectiveDocument || effectiveDocument.includes("*")
+          || !effectiveStateRegistration)) {
+        const cur = (await tx.query(
+          `select document, state_registration from public.suppliers
+           where company_id=$1 and id=$2 and deleted_at is null`,
+          [ctx.companyId, id])).rows[0] as any;
+        if (!effectiveDocument || effectiveDocument.includes("*")) {
+          effectiveDocument = cur?.document ?? null;
+        }
+        if (!effectiveStateRegistration) {
+          effectiveStateRegistration = cur?.state_registration ?? null;
+        }
+      }
       // Documento: formato + dígitos verificadores no servidor (domínio).
-      const doc = validateDocument(data.document ?? null, data.personType ?? null);
+      const doc = validateDocument(effectiveDocument, data.personType ?? null);
       if (!doc.valid)
         throw new ApiError(400, "documento_invalido", doc.error);
       const zipDigits = data.addressZip
@@ -196,7 +233,7 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
       }
       const vals = [
         data.name, data.legalName ?? null, data.tradeName ?? null,
-        doc.personType, doc.normalized, data.stateRegistration ?? null,
+        doc.personType, doc.normalized, effectiveStateRegistration,
         data.addressStreet ?? null, data.addressNumber ?? null,
         data.addressComplement ?? null, data.addressDistrict ?? null,
         data.addressCity ?? null,
@@ -807,6 +844,9 @@ export async function getImage(db: Database, ctx: Ctx, imageId: string) {
        select *, 'receita' as image_kind from public.recipe_images where company_id=$1 and id=$2 and deleted_at is null
        limit 1`, [ctx.companyId, imageId])).rows[0] as any;
     if (!row) throw new ApiError(404, "nao_encontrado");
-    return row;
+    // Matriz: caminho interno de storage não sai para
+    // member/viewer; a rota usa os bytes lidos aqui. Foto de
+    // produto/ficha é operacional (viewer também consulta).
+    return { ...row, bytes: readStorageFile(row.storage_path) };
   });
 }
