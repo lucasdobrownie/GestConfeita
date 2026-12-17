@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import {
   parseOrThrow, productionIncidentsQuerySchema,
@@ -22,6 +22,6 @@ export async function GET(req: Request) {
       pageSize: params.get("pageSize") ?? undefined,
     });
     return json(await listProductionIncidents(
-      getDb(), devContext(), query));
+      getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }

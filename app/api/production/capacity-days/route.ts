@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, productionCapacityDaySchema }
   from "@/lib/validation";
@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   try {
     const params = new URL(req.url).searchParams;
     return json(await listProductionCapacityDays(
-      getDb(), devContext(), {
+      getDb(), await requireCompanyContext(req), {
         from: params.get("from") ?? undefined,
         to: params.get("to") ?? undefined,
       }));
@@ -24,6 +24,6 @@ export async function POST(req: Request) {
     const data = parseOrThrow(
       productionCapacityDaySchema, await body(req));
     return json(await saveProductionCapacityDay(
-      getDb(), devContext(), data), 201);
+      getDb(), await requireCompanyContext(req), data), 201);
   } catch (e) { return handleError(e); }
 }

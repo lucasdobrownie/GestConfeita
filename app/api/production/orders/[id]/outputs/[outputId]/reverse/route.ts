@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import { ApiError, parseOrThrow,
   productionReverseMaterialSchema } from "@/lib/validation";
@@ -20,6 +20,6 @@ export async function POST(
     const data = parseOrThrow(
       productionReverseMaterialSchema, await body(req));
     return json(await reverseProductionOutput(
-      getDb(), devContext(), id, outputId, data));
+      getDb(), await requireCompanyContext(req), id, outputId, data));
   } catch (e) { return handleError(e); }
 }

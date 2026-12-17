@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import {
   parseOrThrow, productionReportsQuerySchema,
@@ -18,6 +18,6 @@ export async function GET(req: Request) {
       to: params.get("to") ?? undefined,
     });
     return json(await getProductionReports(
-      getDb(), devContext(), query));
+      getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }

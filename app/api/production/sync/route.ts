@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, productionSyncSchema }
   from "@/lib/validation";
@@ -16,6 +16,6 @@ export async function POST(req: Request) {
     const data = parseOrThrow(productionSyncSchema,
       text.trim() ? JSON.parse(text) : {});
     return json(await syncProduction(
-      getDb(), devContext(), data));
+      getDb(), await requireCompanyContext(req), data));
   } catch (e) { return handleError(e); }
 }

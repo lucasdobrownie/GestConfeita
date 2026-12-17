@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, isUuid, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import { deleteProductionMemberCapacity }
@@ -13,6 +13,6 @@ export async function DELETE(
     const { userId } = await params;
     if (!isUuid(userId)) throw new ApiError(404, "nao_encontrado");
     return json(await deleteProductionMemberCapacity(
-      getDb(), devContext(), userId));
+      getDb(), await requireCompanyContext(_req), userId));
   } catch (e) { return handleError(e); }
 }

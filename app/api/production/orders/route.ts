@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   parseOrThrow, productionOrderCreateSchema,
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
       onlyUnassigned: params.get("onlyUnassigned") ?? undefined,
     });
     return json(await listProductionOrders(
-      getDb(), devContext(), query));
+      getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }
 export async function POST(req: Request) {
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     const data = parseOrThrow(
       productionOrderCreateSchema, await body(req));
     const result = await createProductionOrders(
-      getDb(), devContext(), data);
+      getDb(), await requireCompanyContext(req), data);
     return json(result, result.replayed ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

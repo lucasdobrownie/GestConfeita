@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json }
   from "@/lib/api-helpers";
 import { ApiError, parseOrThrow, productionDemandPatchSchema }
@@ -17,7 +17,7 @@ async function idOf(params: Params["params"]) {
 export async function GET(_req: Request, { params }: Params) {
   try {
     return json(await getProductionDemand(
-      getDb(), devContext(), await idOf(params)));
+      getDb(), await requireCompanyContext(_req), await idOf(params)));
   } catch (e) { return handleError(e); }
 }
 // Ajuste manual de prioridade (member+; viewer não escreve).
@@ -26,6 +26,6 @@ export async function PATCH(req: Request, { params }: Params) {
     const data = parseOrThrow(
       productionDemandPatchSchema, await body(req));
     return json(await patchProductionDemandPriority(
-      getDb(), devContext(), await idOf(params), data));
+      getDb(), await requireCompanyContext(req), await idOf(params), data));
   } catch (e) { return handleError(e); }
 }

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, productionShoppingListCreateSchema,
   productionShoppingListsQuerySchema } from "@/lib/validation";
@@ -16,7 +16,7 @@ export async function GET(req: Request) {
     const query = parseOrThrow(
       productionShoppingListsQuerySchema, params);
     return json(await listProductionShoppingLists(
-      getDb(), devContext(), query));
+      getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }
 export async function POST(req: Request) {
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
     const data = parseOrThrow(
       productionShoppingListCreateSchema, await body(req));
     const result = await createProductionShoppingList(
-      getDb(), devContext(), data);
+      getDb(), await requireCompanyContext(req), data);
     return json(result, result.deduplicated ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

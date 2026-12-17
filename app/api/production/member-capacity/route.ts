@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, productionMemberCapacitySchema }
   from "@/lib/validation";
@@ -9,10 +9,10 @@ import {
 export const dynamic = "force-dynamic";
 // Capacidade opcional por membro da empresa (sem dado trabalhista):
 // leitura de qualquer membro; gravar é owner/admin.
-export async function GET() {
+export async function GET(req: Request) {
   try {
     return json(await listProductionMemberCapacity(
-      getDb(), devContext()));
+      getDb(), await requireCompanyContext(req)));
   } catch (e) { return handleError(e); }
 }
 export async function POST(req: Request) {
@@ -20,6 +20,6 @@ export async function POST(req: Request) {
     const data = parseOrThrow(
       productionMemberCapacitySchema, await body(req));
     return json(await saveProductionMemberCapacity(
-      getDb(), devContext(), data), 201);
+      getDb(), await requireCompanyContext(req), data), 201);
   } catch (e) { return handleError(e); }
 }

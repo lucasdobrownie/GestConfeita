@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, productionDemandsQuerySchema }
   from "@/lib/validation";
@@ -25,6 +25,6 @@ export async function GET(req: Request) {
       onlyOpen: params.get("onlyOpen") ?? undefined,
     });
     return json(await listProductionDemands(
-      getDb(), devContext(), query));
+      getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }

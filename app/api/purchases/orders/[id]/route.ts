@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, purchaseOrderSchema } from "@/lib/validation";
 import {
@@ -11,7 +11,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    return json(await getPurchaseOrder(getDb(), devContext(), id));
+    return json(await getPurchaseOrder(getDb(), await requireCompanyContext(_req), id));
   } catch (e) { return handleError(e); }
 }
 // Edição só de rascunho (servidor recusa fora dele).
@@ -21,6 +21,6 @@ export async function PUT(
   try {
     const { id } = await params;
     const data = parseOrThrow(purchaseOrderSchema, await body(req));
-    return json(await savePurchaseOrder(getDb(), devContext(), data, id));
+    return json(await savePurchaseOrder(getDb(), await requireCompanyContext(req), data, id));
   } catch (e) { return handleError(e); }
 }

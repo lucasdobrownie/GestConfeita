@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { cancelPurchaseOrderSchema, parseOrThrow } from "@/lib/validation";
 import { cancelPurchaseOrder } from "@/lib/repositories/purchases";
@@ -11,6 +11,6 @@ export async function POST(
   try {
     const { id } = await params;
     const data = parseOrThrow(cancelPurchaseOrderSchema, await body(req));
-    return json(await cancelPurchaseOrder(getDb(), devContext(), id, data));
+    return json(await cancelPurchaseOrder(getDb(), await requireCompanyContext(req), id, data));
   } catch (e) { return handleError(e); }
 }

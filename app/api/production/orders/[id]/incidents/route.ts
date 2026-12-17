@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json }
   from "@/lib/api-helpers";
 import {
@@ -22,7 +22,7 @@ export async function GET(req: Request, { params }: Params) {
       productionOrderId: id, pageSize: 100,
     });
     return json(await listProductionIncidents(
-      getDb(), devContext(), query));
+      getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }
 export async function POST(req: Request, { params }: Params) {
@@ -32,6 +32,6 @@ export async function POST(req: Request, { params }: Params) {
     const data = parseOrThrow(
       productionIncidentCreateSchema, await body(req));
     return json(await createProductionIncident(
-      getDb(), devContext(), id, data));
+      getDb(), await requireCompanyContext(req), id, data));
   } catch (e) { return handleError(e); }
 }

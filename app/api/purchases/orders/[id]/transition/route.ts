@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   parseOrThrow, purchaseOrderTransitionSchema,
@@ -13,6 +13,6 @@ export async function POST(
     const { id } = await params;
     const data = parseOrThrow(purchaseOrderTransitionSchema, await body(req));
     return json(await transitionPurchaseOrder(
-      getDb(), devContext(), id, data.action));
+      getDb(), await requireCompanyContext(req), id, data.action));
   } catch (e) { return handleError(e); }
 }

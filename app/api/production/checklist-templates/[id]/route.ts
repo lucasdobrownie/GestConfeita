@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json }
   from "@/lib/api-helpers";
 import { ApiError, parseOrThrow,
@@ -19,7 +19,7 @@ async function idOf(params: Params["params"]) {
 export async function GET(_req: Request, { params }: Params) {
   try {
     return json(await getProductionChecklistTemplate(
-      getDb(), devContext(), await idOf(params)));
+      getDb(), await requireCompanyContext(_req), await idOf(params)));
   } catch (e) { return handleError(e); }
 }
 export async function PUT(req: Request, { params }: Params) {
@@ -27,12 +27,12 @@ export async function PUT(req: Request, { params }: Params) {
     const data = parseOrThrow(
       productionChecklistTemplateSchema, await body(req));
     return json(await saveProductionChecklistTemplate(
-      getDb(), devContext(), data, await idOf(params)));
+      getDb(), await requireCompanyContext(req), data, await idOf(params)));
   } catch (e) { return handleError(e); }
 }
 export async function DELETE(_req: Request, { params }: Params) {
   try {
     return json(await deleteProductionChecklistTemplate(
-      getDb(), devContext(), await idOf(params)));
+      getDb(), await requireCompanyContext(_req), await idOf(params)));
   } catch (e) { return handleError(e); }
 }

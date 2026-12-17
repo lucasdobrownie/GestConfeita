@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json }
   from "@/lib/api-helpers";
 import {
@@ -17,6 +17,6 @@ export async function POST(req: Request, { params }: Params) {
     const data = parseOrThrow(
       productionIncidentResolveSchema, await body(req));
     return json(await resolveProductionIncident(
-      getDb(), devContext(), id, data));
+      getDb(), await requireCompanyContext(req), id, data));
   } catch (e) { return handleError(e); }
 }
