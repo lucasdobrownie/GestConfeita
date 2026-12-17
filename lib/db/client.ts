@@ -1,0 +1,113 @@
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+export const DEV_COMPANY_ID = "11111111-1111-4111-8111-111111111111";
+export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
+
+export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
+  // Trava anti-vazamento: sem autenticação configurada, produção não inicia.
+  if (env.NODE_ENV === "production" && env.AUTH_PROVIDER !== "supabase") {
+    throw new Error("DoceFluxo: produção sem autenticação configurada é proibida (núcleo privado de desenvolvimento).");
+  }
+}
+
+export type QueryResult<T = Record<string, unknown>> = { rows: T[] };
+export interface Tx { query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>; }
+
+export class Database {
+  readonly pg: PGlite;
+  private ready: Promise<void>;
+  constructor(dataDir?: string) {
+    assertEnvironmentAllowed();
+    if (dataDir) mkdirSync(dataDir, { recursive: true });
+    this.pg = dataDir ? new PGlite(dataDir) : new PGlite();
+    this.ready = this.init();
+  }
+  private async init() {
+    const dir = join(process.cwd(), "supabase", "migrations");
+    const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+    await this.pg.exec(`create table if not exists public.schema_migrations (name text primary key, applied_at timestamptz not null default now())`);
+    for (const file of files) {
+      const done = await this.pg.query(`select 1 from public.schema_migrations where name=$1`, [file]);
+      if (done.rows.length) continue;
+      await this.pg.exec(readFileSync(join(dir, file), "utf8"));
+      await this.pg.query(`insert into public.schema_migrations(name) values ($1)`, [file]);
+    }
+    if (process.env.NODE_ENV !== "production" && process.env.DOCEFLUXO_SEED_DEV !== "0") {
+      const seedPath = join(process.cwd(), "supabase", "seed-dev.sql");
+      if (existsSync(seedPath)) await this.pg.exec(readFileSync(seedPath, "utf8"));
+    }
+  }
+  async waitReady() { await this.ready; }
+  /** Executa como papel authenticated com contexto de usuário — RLS vale de verdade. */
+  async asUser<T>(userId: string | null, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    if (!userId) throw new Error("asUser exige usuário interno; a loja usa asStorefrontServer");
+    await this.ready;
+    return this.pg.transaction(async (tx) => {
+      await tx.query(`select set_config('app.user_id', $1, true)`, [userId]);
+      await tx.exec(`set local role authenticated`);
+      const wrapped: Tx = { query: async (sql, params) => (await tx.query(sql, params as never[])) as QueryResult<never> };
+      return fn(wrapped);
+    });
+  }
+  async queryAs<T = Record<string, unknown>>(userId: string, sql: string, params?: unknown[]): Promise<QueryResult<T>> {
+    return this.asUser(userId, (tx) => tx.query<T>(sql, params));
+  }
+  /**
+   * Executa como papel anon (visitante da loja, Fase 9): somente
+   * leitura nas views públicas seguras; tabelas base são negadas
+   * no banco. A empresa da loja vem do slug resolvido no servidor,
+   * nunca do navegador nem do contexto de desenvolvimento.
+   */
+  async asAnon<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    await this.ready;
+    return this.pg.transaction(async (tx) => {
+      await tx.exec(`set local role anon`);
+      const wrapped: Tx = { query: async (sql, params) => (await tx.query(sql, params as never[])) as QueryResult<never> };
+      return fn(wrapped);
+    });
+  }
+  async queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
+    return this.asAnon((tx) => tx.query<T>(sql, params));
+  }
+  /**
+   * Transação do servidor da loja (Fase 9, etapa 2): escrita do
+   * visitante (cotação/checkout/acompanhamento) como papel
+   * `storefront_server` com ator explícito `loja`. A empresa é
+   * resolvida pelo slug no repositório, nunca pelo navegador nem
+   * pelo contexto de desenvolvimento; nenhum usuário falso da
+   * equipe é assumido (app.user_id fica vazio). Na camada
+   * comercial, isto vira a chave de servidor/RPC protegida.
+   */
+  async asStorefrontServer<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    await this.ready;
+    return this.pg.transaction(async (tx) => {
+      await tx.query(`select set_config('app.user_id', '', true)`);
+      await tx.query(
+        `select set_config('app.actor_kind', 'loja', true)`);
+      await tx.exec(`set local role storefront_server`);
+      const wrapped: Tx = { query: async (sql, params) => (await tx.query(sql, params as never[])) as QueryResult<never> };
+      return fn(wrapped);
+    });
+  }
+  /** Somente setup/testes/migração local — nunca exposto em rota. */
+  async adminExec(sql: string) { await this.ready; return this.pg.exec(sql); }
+  async adminQuery<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
+    await this.ready; return (await this.pg.query(sql, params as never[])) as QueryResult<T>;
+  }
+  async close() { await this.pg.close(); }
+}
+
+// Singleton em globalThis: no dev o Next pode duplicar módulos entre
+// rotas/páginas; sem isso cada cópia abriria um banco em memória
+// separado (página da loja não veria o que a API gravou).
+const globalDb = globalThis as { __docefluxoDb?: Database | null };
+export function getDb(): Database {
+  if (!globalDb.__docefluxoDb) {
+    const dir = process.env.DOCEFLUXO_DB === "memory" ? undefined : (process.env.DOCEFLUXO_DB_DIR || join(process.cwd(), "data", "pglite"));
+    globalDb.__docefluxoDb = new Database(dir);
+  }
+  return globalDb.__docefluxoDb;
+}
+export async function __resetDbForTests() { if (globalDb.__docefluxoDb) { await globalDb.__docefluxoDb.close().catch(() => {}); globalDb.__docefluxoDb = null; } }
