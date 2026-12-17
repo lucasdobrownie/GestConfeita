@@ -5,21 +5,24 @@ não prova concorrência entre conexões. Este roteiro é a prova
 exigida antes de produção: duas sessões `psql` reais por cenário,
 contra um PostgreSQL real **descartável e vazio**.
 
-**Estado honesto:** o roteiro está automatizado no `run.sh`, mas
-**ainda não foi executado** em PostgreSQL real. Na última
-verificação registrada neste ambiente (2026-12-17) não havia
-`psql`, `postgres`, Docker/Podman nem `shellcheck` no PATH.
-Nenhum cenário abaixo tem resultado comprovado até alguém rodar
-o roteiro num alvo descartável e guardar a saída com exit 0.
+**Estado honesto:** os 4 cenários automatizados foram executados
+em PostgreSQL real descartável local (embedded-postgres, com shim
+mínimo de `psql` em Node — cada invocação é uma conexão real nova;
+o SQL, as travas e os erros são do servidor) nas subetapas 2.1 e
+2.2 da Etapa 2, com exit 0 e estado final conferido. Desde a 2.2
+as migrations são aplicadas pelo migrador oficial
+(`scripts/migrate.mjs`), o mesmo caminho do deploy. O item 5
+(checkout completo) continua manual/pendente, e pooler/Auth/Data
+API seguem não provados por este roteiro.
 
 ## Tabela de estado por cenário
 
 | # | Cenário | Tipo | Estado de execução | Resultado comprovado |
 |---|---|---|---|---|
-| 1 | Expiração × liberação da mesma reserva vencida | Automatizado (`run.sh`) | Ainda não executado em PostgreSQL real | Nenhum |
-| 2 | Trava de checkout/capacidade da loja (`app.storefront_checkout_lock`) | Automatizado (`run.sh`), só a trava | Ainda não executado em PostgreSQL real | Nenhum |
-| 3 | Último owner (dois owners se rebaixando ao mesmo tempo) | Automatizado (`run.sh`) | Ainda não executado em PostgreSQL real | Nenhum |
-| 4 | Pagamentos concorrentes na mesma encomenda | Automatizado (`run.sh`) | Ainda não executado em PostgreSQL real | Nenhum |
+| 1 | Expiração × liberação da mesma reserva vencida | Automatizado (`run.sh`) | Executado em PG real descartável (2.1 e 2.2) | Passou, exit 0, estado conferido |
+| 2 | Trava de checkout/capacidade da loja (`app.storefront_checkout_lock`) | Automatizado (`run.sh`), só a trava | Executado em PG real descartável (2.1 e 2.2) | Passou, exit 0, estado conferido |
+| 3 | Último owner (dois owners se rebaixando ao mesmo tempo) | Automatizado (`run.sh`) | Executado em PG real descartável (2.1 e 2.2) | Passou, exit 0, estado conferido |
+| 4 | Pagamentos concorrentes na mesma encomenda | Automatizado (`run.sh`) | Executado em PG real descartável (2.1 e 2.2) | Passou, exit 0, estado conferido |
 | 5 | Checkout completo: contagem de janela/capacidade do repositório após a trava, sem overbooking | Manual / pendente (não automatizado aqui) | Ainda não executado | Nenhum |
 
 O cenário 2 prova que a trava advisory serializa duas sessões da
@@ -39,7 +42,8 @@ Pré-requisitos:
   (o roteiro recusa banco que já tenha empresas; não reaproveita
   nem limpa banco com dados e **nunca apaga banco** — descartar o
   banco depois é decisão manual de quem opera, fora do roteiro).
-- `psql` no PATH.
+- `psql` no PATH e `node` no PATH (o migrador é Node, com a
+  dependência `pg` do projeto instalada).
 - Conexão administrativa desse banco descartável como usuário
   `postgres` (ou superusuário dele): o bootstrap interno das
   migrations exige isso, além de aplicar as migrations e assumir
@@ -74,10 +78,14 @@ recusa sai com código 2 e sem executar nada no banco):
 ## O que o roteiro faz
 
 1. Valida o alvo (acima) e a presença do `psql`.
-2. Recusa banco não vazio; aplica as migrations de
-   `supabase/migrations/*.sql` em ordem, verificando o código de
-   saída de cada arquivo; confere papéis e funções de
-   concorrência e faz o pré-voo de `SET LOCAL ROLE`.
+2. Recusa banco não vazio; aplica as migrations pelo migrador
+   oficial (`scripts/migrate.mjs`: checksum, lock, transação por
+   arquivo, aviso de privilégio como erro, trava de inventário),
+   verificando o exit dele e o histórico registrado; confere
+   papéis e funções de concorrência e faz o pré-voo de
+   `SET LOCAL ROLE`. Alvo que simula o provedor sem poder sobre
+   os defaults reprova no migrador (fechamento da subetapa 2.4) e
+   o roteiro para sem cenário comprovado.
 3. Aplica o seed rotulado descartável, **só com SQL** (sem
    depender dos repositórios): empresa principal com dois owners
    e um membro, ingrediente/local/item/lote com saldo de 100 em

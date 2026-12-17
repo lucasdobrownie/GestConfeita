@@ -82,6 +82,15 @@ export class Database {
     this.ready = this.init();
   }
   private async init() {
+    // Boot com migrations é EXCLUSIVO do PGlite de
+    // desenvolvimento/teste (trava acima). No PostgreSQL real
+    // quem migra é scripts/migrate.mjs (subetapa 2.2: checksum,
+    // lock, transação por arquivo, aviso de privilégio como
+    // erro, trava de inventário), fora do boot e com credencial
+    // própria — o adaptador real (subetapa 2.3) não aplica nada.
+    // O histórico daqui (public.schema_migrations, só nome) é
+    // local de desenvolvimento; o real é
+    // gestconfeita.schema_migrations, fora de public.
     const dir = join(process.cwd(), "supabase", "migrations");
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     await this.pg.exec(`create table if not exists public.schema_migrations (name text primary key, applied_at timestamptz not null default now())`);

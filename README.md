@@ -10,6 +10,8 @@ Sistema de gestão para confeitaria em desenvolvimento por fases. **Fase 1: prod
 >
 > **Inventário técnico de segurança da Etapa 2** (identidade real/PostgreSQL real — o que resolver, como provar e gates antes de dado real/Data API/produção; sem implementar Auth nem a Etapa 2): [`docs/etapa2-inventario-seguranca.md`](docs/etapa2-inventario-seguranca.md).
 >
+> **Etapa 2 em andamento (17/12/2026):** subetapa 2.1 inventariou as migrations 001–041 em PostgreSQL real descartável simulando o provedor (resíduo de auto-expose e defaults abertos encontrados); subetapa 2.2 entregou o **migrador oficial** (`scripts/migrate.mjs` + trava de inventário `scripts/db-inventory.mjs`), provado em PostgreSQL real descartável. Adaptador da aplicação (2.3), papéis/defaults (2.4) e Auth (2.5–2.6) ainda não existem: produção continua bloqueada e o Supabase oficial segue vazio/intocado.
+>
 > ⚠️ Não publique esta versão. A 1.0.0 fecha o **núcleo operacional (10/10 fases)**, não o produto comercial: sem adaptador PostgreSQL real (Etapa 2), o servidor recusa iniciar/usar o banco fora de desenvolvimento/teste explícitos (`NODE_ENV` ausente/vazio, `production`, `staging` ou qualquer valor que não seja `development`/`test`) — `AUTH_PROVIDER=supabase`/`DATABASE_URL` não liberam nem geram fallback para o PGlite, exclusivo de desenvolvimento/testes — e o desenvolvimento escuta só em `127.0.0.1`. A loja da Fase 9 funciona só neste ambiente privado: sem domínio, sem gateway de pagamento e sem conta de cliente — Pix é manual e confirmado pela equipe. O assistente da Fase 10 nasce desligado e sem provedor real/chave: nenhum gasto, nenhuma chamada externa.
 
 ## Como rodar
@@ -24,6 +26,22 @@ npm run build      # build de conferência
 ```
 
 Na primeira execução, o banco de desenvolvimento é criado em `data/pglite/` e um seed **de exemplo, rotulado** (empresa/usuário de desenvolvimento, categorias de exemplo, o brownie recheado de exemplo já no formato de ficha técnica e uma entrada de estoque de exemplo rotulada) é aplicado. Para rodar sem seed: `GESTCONFEITA_SEED_DEV=0 npm run dev`.
+
+## Migrador PostgreSQL real (Etapa 2, subetapa 2.2)
+
+No banco real, migration **não** roda no boot da aplicação: quem migra é o migrador oficial, fora do boot, com credencial própria de migrador e conexão direta/session (nunca o pooler em modo transação, porta 6543; alvo remoto exige `sslmode=require/verify-*`). O boot com migrations do cliente atual é exclusivo do PGlite de desenvolvimento/teste.
+
+```bash
+# variável só no ambiente do job de migração, nunca no da aplicação;
+# a URL nunca é impressa
+MIGRATION_DATABASE_URL=postgres://... npm run migrate -- --dry-run
+MIGRATION_DATABASE_URL=postgres://... npm run migrate -- --dry-run-apply
+MIGRATION_DATABASE_URL=postgres://... npm run migrate
+MIGRATION_DATABASE_URL=postgres://... npm run migrate -- --status
+MIGRATION_DATABASE_URL=postgres://... npm run db:inventory
+```
+
+Garantias: histórico `gestconfeita.schema_migrations` fora de `public` (versão, nome, SHA-256, quem/quando/duração, sem grant para a aplicação); checksum divergente, arquivo sumido ou pendente fora de ordem abortam antes de aplicar; lock de sessão impede dois migradores em paralelo; uma transação por migration (exceção só com a diretiva `-- gestconfeita:non-transactional` no cabeçalho); **WARNING e NOTICE de privilégio são erro**, não sucesso silencioso — NOTICE só é aceito se o catálogo provar que o estado já está fechado; inventário de privilégios antes (fotografia) e depois (**trava**: invariante violada reprova a rodada mesmo com as migrations aplicadas). Falha faz rollback sem registro e para a fila; correção é migration nova para frente, nunca editar a aplicada nem DDL manual. Cópia/restore de banco exige reaplicar o ACL do banco (`datacl`/TEMP não vem do template) — a trava reprova se esquecer.
 
 ## Arquitetura
 

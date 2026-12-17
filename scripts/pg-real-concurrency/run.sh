@@ -253,22 +253,30 @@ reaproveita nem limpa banco com dados)."
   fi
 fi
 
-# ---- migrations em ordem, exit verificado arquivo a arquivo --
-echo "== aplicando migrations em ordem"
-migration_count=0
-for f in "$migrations_dir"/*.sql; do
-  [ -e "$f" ] || fail "nenhuma migration em $migrations_dir"
-  migration_count=$((migration_count + 1))
-  "${PSQL[@]}" -f "$f" >"$tmpdir/migration.out" \
-    2>"$tmpdir/migration.err"
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "--- stderr da migration $f ---" >&2
-    cat "$tmpdir/migration.err" >&2
-    fail "migration $f falhou (exit $rc)"
-  fi
-done
-echo "  $migration_count migrations aplicadas (exit 0 em todas)"
+# ---- migrations pelo migrador oficial (subetapa 2.2) ----------
+# Mesmo caminho do deploy: scripts/migrate.mjs com checksum,
+# lock, transação por arquivo, WARNING/NOTICE de privilégio como
+# erro e trava de inventário pós-migração. Se o migrador reprovar
+# (ex.: alvo que simula o provedor sem poder sobre os defaults —
+# fechamento da subetapa 2.4), o roteiro para aqui, sem cenário
+# dado como comprovado.
+echo "== aplicando migrations pelo migrador (scripts/migrate.mjs)"
+command -v node >/dev/null 2>&1 \
+  || refuse "node não encontrado no PATH (o migrador é Node)."
+MIGRATION_DATABASE_URL="$DATABASE_URL" \
+  node scripts/migrate.mjs >"$tmpdir/migrator.out" \
+  2>"$tmpdir/migrator.err"
+rc=$?
+cat "$tmpdir/migrator.out"
+if [ "$rc" -ne 0 ]; then
+  echo "--- stderr do migrador ---" >&2
+  cat "$tmpdir/migrator.err" >&2
+  fail "migrador falhou (exit $rc); nenhum cenário comprovado"
+fi
+migration_count="$(scalar \
+  "select count(*) from gestconfeita.schema_migrations")" \
+  || fail "não foi possível conferir o histórico do migrador"
+echo "  $migration_count migrations registradas no histórico"
 
 roles_found="$(scalar "select count(*) from pg_roles
   where rolname in ('authenticated', 'storefront_server', 'anon')")" \
