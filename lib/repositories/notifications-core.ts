@@ -19,6 +19,17 @@ export async function upsertNotificationTx(
     dueAt?: string | null;
   },
 ) {
+  if (ctx.actorKind === "loja") {
+    // Loja não lê/atualiza notificações (038): upsert
+    // deduplicado pela função controlada escopada ao pedido
+    // originado na loja.
+    await tx.query(
+      `select app.storefront_notify($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [ctx.companyId, n.type, n.salesOrderId ?? null,
+        n.customerId ?? null, n.title, n.body ?? null,
+        n.dueAt ?? null, n.dedupKey]);
+    return;
+  }
   await tx.query(
     `insert into public.internal_notifications(
        company_id, type, sales_order_id, customer_id, title, body,
@@ -59,6 +70,12 @@ export async function resolveOrderNotificationsTx(
   tx: Tx, ctx: Ctx, orderId: string, types: string[],
 ) {
   if (!types.length) return;
+  if (ctx.actorKind === "loja") {
+    await tx.query(
+      `select app.storefront_resolve_notifications($1,$2,$3)`,
+      [ctx.companyId, orderId, types]);
+    return;
+  }
   await tx.query(
     `update public.internal_notifications
      set resolved_at = now()

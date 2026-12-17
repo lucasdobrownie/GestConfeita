@@ -659,8 +659,8 @@ export async function operationsAnalytics(
         select l.stock_item_id, l.status, l.expires_at,
           coalesce(b.qty_on_hand,0) as lot_qty,
           coalesce(r.reserved,0) as lot_reserved
-        from public.stock_lots l
-        left join public.stock_lot_balances b
+        from public.stock_lots_operational l
+        left join public.stock_lot_balances_operational b
           on b.company_id=l.company_id and b.lot_id=l.id
         left join (
           select rl.lot_id,
@@ -963,8 +963,8 @@ export async function operationsAnalytics(
            between $2::date + 8 and $2::date + 15)::int as ate_15,
          count(*) filter (where l.expires_at
            between $2::date + 16 and $2::date + 30)::int as ate_30
-       from public.stock_lots l
-       join public.stock_lot_balances b
+       from public.stock_lots_operational l
+       join public.stock_lot_balances_operational b
          on b.company_id=l.company_id and b.lot_id=l.id
        join public.stock_items s
          on s.company_id=l.company_id and s.id=l.stock_item_id

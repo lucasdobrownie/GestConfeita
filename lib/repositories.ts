@@ -5,10 +5,16 @@ import { convertQtyDec } from "@/lib/domain/recipe-cost";
 import { ApiError } from "@/lib/validation";
 import { formatDocument, validateDocument } from "@/lib/domain/stock";
 import { capsOf, resolveMatrix } from "@/lib/repositories/permissions";
+export { requireFinancial, requireCosts }
+  from "@/lib/repositories/permissions";
 import { readStorageFile } from "@/lib/storage/local";
 
 /**
- * Contexto transacional. Caminho interno: userId do membro.
+ * Contexto transacional — resolvido SOMENTE no servidor
+ * (dev-context hoje, sessão real na Etapa 2); papel e empresa
+ * nunca vêm do navegador: o papel é lido de company_members
+ * na transação (roleOf) e a empresa do contexto é conferida
+ * contra essa associação. Caminho interno: userId do membro.
  * Loja (Fase 9): userId nulo + actorKind 'loja' — ator de sistema
  * explícito, nunca um usuário falso da equipe. roleOf devolve
  * 'loja' nesse caso (escreve o operacional do checkout, nunca
@@ -73,6 +79,15 @@ export function mapDbError(e: unknown): never {
   if (/ultimo_proprietario/.test(msg)) throw new ApiError(409, "ultimo_proprietario", "A empresa precisa de ao menos um proprietário.");
   if (/somente_proprietario/.test(msg)) throw new ApiError(403, "somente_proprietario", "Somente o proprietário pode fazer esta alteração.");
   if (/estoque_insuficiente/.test(msg)) throw new ApiError(409, "estoque_insuficiente", "Estoque disponível insuficiente para esta reserva.");
+  // Limites novos do SQL (040): rejeição vira mensagem clara,
+  // sem contornar a trava no código.
+  if (/prazo_invalido/.test(msg)) throw new ApiError(409, "prazo_invalido", "Prazo inválido: a espera de estoque não ressuscita vencida nem passa de 30 dias.");
+  if (/reserva_invalida/.test(msg)) throw new ApiError(409, "reserva_invalida", "Reserva inválida: espera da loja tem prazo máximo de 7 dias e precisa estar no futuro.");
+  if (/saldo_insuficiente/.test(msg)) throw new ApiError(409, "saldo_insuficiente", "Saldo insuficiente no lote (perda/baixa abaixo do reservado não é permitida).");
+  if (/lote_incompativel|lote_bloqueado|lote_invalido/.test(msg)) throw new ApiError(409, "lote_incompativel", "Lote incompatível, bloqueado, em quarentena ou vencido para esta operação.");
+  if (/consumo_excede_reserva|estorno_excede_consumido/.test(msg)) throw new ApiError(409, "consumo_excede_reserva", "Quantidade acima do reservado/consumido nesta reserva.");
+  if (/auditoria_nao_permitida/.test(msg)) throw new ApiError(403, "auditoria_nao_permitida", "Seu papel não pode registrar esta ação.");
+  if (/sem_acesso_a_empresa/.test(msg)) throw new ApiError(403, "sem_acesso_a_empresa", "Sem acesso a esta empresa.");
   if (/contador_(invalido|imutavel)/.test(msg)) throw new ApiError(409, "contador_imutavel", "Contador de numeração não pode ser alterado diretamente.");
   if (/horario_sobreposto/.test(msg)) throw new ApiError(409, "horario_sobreposto", "Horário sobreposto a outra faixa ativa da loja.");
   if (/zona_sobreposta/.test(msg)) throw new ApiError(409, "zona_sobreposta", "Zona de entrega sobreposta a outra zona ativa.");

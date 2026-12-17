@@ -16,6 +16,27 @@ export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
 export type QueryResult<T = Record<string, unknown>> = { rows: T[] };
 export interface Tx { query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>; }
 
+/**
+ * Decisão arquitetural (correção da Etapa 1, migrations
+ * 038–041): o banco é acessado SOMENTE pelo servidor da
+ * aplicação, por conexão direta; o schema `app` e as tabelas
+ * ficam fora da Data API/exposição pública. Os GUCs
+ * app.user_id/app.actor_kind/app.company_id são contexto
+ * interno do servidor, NÃO autenticação — quem tem sessão SQL
+ * direta pode redefini-los. Identidade real (auth.uid()/claims
+ * assinadas) é a Etapa 2; até lá o servidor resolve usuário e
+ * empresa fora do navegador (sessão futura/dev-context) e o
+ * papel/empresa nunca vêm de payload do cliente: `asUser`
+ * recebe só o userId já resolvido no servidor e a associação
+ * empresa+papel é conferida no banco (roleOf/RLS) a cada
+ * transação; `asStorefrontServer` só é chamado com a empresa
+ * resolvida pelo slug da loja ligada (função pública de
+ * resolução + revalidação dentro da transação), nunca com
+ * companyId vindo do navegador. Exceção interna documentada:
+ * limpeza anti-abuso da fila (storefront-abuse) usa a empresa
+ * do contexto interno já conferido como membro — ver guarda
+ * em listStorefrontOrderQueue.
+ */
 export class Database {
   readonly pg: PGlite;
   private ready: Promise<void>;
@@ -43,7 +64,9 @@ export class Database {
   async waitReady() { await this.ready; }
   /** Executa como papel authenticated com contexto de usuário — RLS vale de verdade. */
   async asUser<T>(userId: string | null, fn: (tx: Tx) => Promise<T>): Promise<T> {
-    if (!userId) throw new Error("asUser exige usuário interno; a loja usa asStorefrontServer");
+    if (!userId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+      throw new Error("asUser exige usuário interno resolvido no servidor; a loja usa asStorefrontServer");
+    }
     await this.ready;
     return this.pg.transaction(async (tx) => {
       await tx.query(`select set_config('app.user_id', $1, true)`, [userId]);

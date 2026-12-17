@@ -355,8 +355,8 @@ export async function createInventoryCount(
                   (select count(*) from public.stock_movement_lines m
                     where m.company_id = l.company_id
                       and m.lot_id = l.id) as movement_count
-           from public.stock_lots l
-           left join public.stock_lot_balances b
+           from public.stock_lots_operational l
+           left join public.stock_lot_balances_operational b
              on b.company_id = l.company_id and b.lot_id = l.id
            where l.company_id = $1 and l.stock_item_id = $2
              and l.location_id = $3

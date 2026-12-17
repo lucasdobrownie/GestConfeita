@@ -780,6 +780,7 @@ export async function generateRecurringEntries(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const today = financeToday(nowOf(opts));
       const horizon = input.horizonDate ?? addDays(today, 62);
       if (horizon > addDays(today, 732)) {
@@ -820,6 +821,7 @@ export async function importStatement(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const account = (await tx.query(
         `select * from public.financial_accounts
          where company_id=$1 and id=$2`,
@@ -1065,6 +1067,7 @@ export async function confirmReconciliationMatch(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const row = (await tx.query(
         `insert into public.financial_reconciliation_matches(
            company_id, statement_line_id, settlement_id, match_kind,
@@ -1096,6 +1099,7 @@ export async function undoReconciliationMatch(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const target = (await tx.query(
         `select * from public.financial_reconciliation_matches
          where company_id=$1 and id=$2`,
@@ -1146,6 +1150,7 @@ export async function ignoreStatementLine(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const found = await lineTx(tx, ctx, id);
       if (!found) throw new ApiError(404, "nao_encontrado");
       if (found.line.status === "conciliada") {
@@ -1172,6 +1177,7 @@ export async function unignoreStatementLine(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const found = await lineTx(tx, ctx, id);
       if (!found) throw new ApiError(404, "nao_encontrado");
       await tx.query(
@@ -1199,6 +1205,7 @@ export async function generateEntryFromStatementLine(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       await ensureCategoriesTx(tx, ctx);
       const found = await lineTx(tx, ctx, id);
       if (!found) throw new ApiError(404, "nao_encontrado");
@@ -1372,6 +1379,7 @@ export async function syncFinanceSchedule(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const result = await syncFinanceScheduleTx(
         tx, ctx, nowOf(opts));
       return { role, ...result };

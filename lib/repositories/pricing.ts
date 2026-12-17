@@ -1379,6 +1379,7 @@ export async function simulateVariantPricing(
 ) {
   return run(db, ctx, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
+    requireCosts(tx); // custo/precificação: liberação financeira ou owner/admin
     const c = await computeVariantPricingTx(tx, ctx, variantId, {
       markupPct: data.markupPct ?? null,
       paymentMethodItemId: data.paymentMethodItemId ?? null,
@@ -1398,6 +1399,7 @@ export async function simulateRecipePricing(
 ) {
   return run(db, ctx, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
+    requireCosts(tx); // custo/precificação: liberação financeira ou owner/admin
     const recipe = (await tx.query(
       `select id, name from public.recipes
        where company_id=$1 and id=$2 and deleted_at is null`,
@@ -1439,6 +1441,7 @@ export async function savePricingSimulation(
 ) {
   return run(db, ctx, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
+    requireCosts(tx); // custo/precificação: liberação financeira ou owner/admin
     const c = await computeVariantPricingTx(tx, ctx, variantId, {
       markupPct: data.markupPct ?? null,
       paymentMethodItemId: data.paymentMethodItemId ?? null,
@@ -2096,6 +2099,7 @@ export async function listPricingReviews(
 ) {
   return run(db, ctx, async (tx) => {
     const role = await roleOf(tx, ctx);
+    requireCosts(tx); // revisão expõe custo/sugerido
     const params: unknown[] = [ctx.companyId];
     let where = `r.company_id=$1`;
     if (query.status !== "todas") {
@@ -2132,6 +2136,7 @@ async function closePricingReview(
 ) {
   return run(db, ctx, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
+    requireCosts(tx); // resolver revisão exige custo/admin (auditoria 041 idem)
     const updated = (await tx.query(
       `update public.pricing_reviews
        set status=$3, reviewed_by=$4, reviewed_at=now()

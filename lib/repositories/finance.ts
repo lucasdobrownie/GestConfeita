@@ -478,7 +478,8 @@ export async function listFinanceCategories(db: Database, ctx: Ctx) {
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
-      await ensureCategoriesTx(tx, ctx);
+      // Viewer lê sem semear (ensure exige writer no banco).
+      if (role !== "viewer") await ensureCategoriesTx(tx, ctx);
       const rows = (await tx.query(
         `select * from public.financial_categories
          where company_id=$1
@@ -615,6 +616,7 @@ export async function createFinanceEntry(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
       await ensureCategoriesTx(tx, ctx);
       const amountCents = centsOf(input.amount);
       const hash = payloadHash({
@@ -670,6 +672,7 @@ export async function updateFinanceEntry(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
       const current = await entryTx(tx, ctx, id);
       if (!current) throw new ApiError(404, "nao_encontrado");
       if (current.status === "cancelado") {
@@ -872,6 +875,7 @@ export async function createFinanceSettlement(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
       await ensureCategoriesTx(tx, ctx);
       const amountCents = centsOf(input.amount);
       const allocations = (input.allocations ?? []).map((a) => ({
@@ -1195,6 +1199,7 @@ export async function allocateFinanceAdvance(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
       const settlement = await settlementTx(tx, ctx, settlementId);
       if (!settlement) throw new ApiError(404, "nao_encontrado");
       if (settlement.settlementKind !== "normal") {
@@ -1274,6 +1279,7 @@ export async function createFinanceTransfer(
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
       const amountCents = centsOf(input.amount);
       const transferredAt = input.transferredAt
         ? new Date(input.transferredAt) : nowOf(opts);

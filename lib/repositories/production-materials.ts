@@ -211,8 +211,8 @@ export async function availableFreeTx(
   const rows = (await tx.query(
     `select l.*, coalesce(b.qty_on_hand, 0) as qty_on_hand,
             coalesce(r.reserved, 0) as qty_reserved
-     from public.stock_lots l
-     left join public.stock_lot_balances b
+     from public.stock_lots_operational l
+     left join public.stock_lot_balances_operational b
        on b.company_id = l.company_id and b.lot_id = l.id
      left join (
        select rl.company_id, rl.lot_id,

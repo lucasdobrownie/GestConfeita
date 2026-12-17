@@ -37,7 +37,7 @@ import {
   type FinanceLegacyMigrateInput,
 } from "@/lib/validation";
 import {
-  audit, requireAdmin, roleOf, type Ctx,
+  audit, requireAdmin, requireFinancial, roleOf, type Ctx,
 } from "@/lib/repositories";
 import {
   ensureCategoriesTx, mapFinanceDbError, payloadHash,
@@ -382,6 +382,9 @@ export async function getLegacyFinanceStatus(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      // Status carrega somas financeiras do staging: mesma
+      // liberação do financeiro (038), viewer fora.
+      await requireFinancial(tx);
       const rows = (await tx.query(
         `select status, kind, is_paid, is_example, count(*) as total,
            coalesce(sum(amount),0) as total_amount
