@@ -13,8 +13,10 @@ export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
  * O único adaptador existente nesta etapa é o PGlite, banco
  * EXCLUSIVO de desenvolvimento e testes. Ainda NÃO existe
  * adaptador PostgreSQL real (é a Etapa 2); portanto qualquer
- * ambiente fora de desenvolvimento/teste — em especial
- * NODE_ENV=production — falha explicitamente aqui, antes de
+ * ambiente que não declare explicitamente
+ * NODE_ENV=development ou NODE_ENV=test — ausente, vazio,
+ * production, staging ou qualquer valor desconhecido — falha
+ * explicitamente aqui, antes de
  * qualquer instanciação. AUTH_PROVIDER=supabase e/ou
  * DATABASE_URL presentes NÃO são prova de conexão com banco
  * real e NÃO liberam produção: sem adaptador, não há fallback
@@ -33,9 +35,9 @@ export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
  */
 export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
   const nodeEnv = env.NODE_ENV;
-  if (nodeEnv === undefined || nodeEnv === "development" || nodeEnv === "test") return;
+  if (nodeEnv === "development" || nodeEnv === "test") return;
   throw new Error(
-    `GestConfeita: NODE_ENV=${nodeEnv} proibido nesta etapa — ` +
+    `GestConfeita: NODE_ENV=${nodeEnv || "(ausente/vazio)"} proibido nesta etapa — ` +
     "o PGlite é exclusivo de desenvolvimento/testes e ainda não existe " +
     "adaptador PostgreSQL real (Etapa 2). AUTH_PROVIDER=supabase ou " +
     "DATABASE_URL, sozinhos, não são prova de conexão nem liberam " +
@@ -89,7 +91,7 @@ export class Database {
       await this.pg.exec(readFileSync(join(dir, file), "utf8"));
       await this.pg.query(`insert into public.schema_migrations(name) values ($1)`, [file]);
     }
-    if (process.env.NODE_ENV !== "production" && process.env.GESTCONFEITA_SEED_DEV !== "0") {
+    if ((process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") && process.env.GESTCONFEITA_SEED_DEV !== "0") {
       const seedPath = join(process.cwd(), "supabase", "seed-dev.sql");
       if (existsSync(seedPath)) await this.pg.exec(readFileSync(seedPath, "utf8"));
     }

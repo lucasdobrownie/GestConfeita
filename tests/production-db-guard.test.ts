@@ -89,13 +89,56 @@ test("ambiente desconhecido (ex.: staging) também falha fechado", () => {
   );
 });
 
-test("desenvolvimento, teste e NODE_ENV ausente são permitidos", () => {
+test("só desenvolvimento e teste explícitos são permitidos", () => {
   assert.doesNotThrow(() => assertEnvironmentAllowed(
     { NODE_ENV: "development" } as NodeJS.ProcessEnv));
   assert.doesNotThrow(() => assertEnvironmentAllowed(
     { NODE_ENV: "test" } as NodeJS.ProcessEnv));
-  assert.doesNotThrow(() => assertEnvironmentAllowed(
-    {} as NodeJS.ProcessEnv));
+});
+
+test("NODE_ENV ausente falha fechado (sem PGlite nem seed dev)", () => {
+  assert.throws(
+    () => assertEnvironmentAllowed({} as NodeJS.ProcessEnv),
+    GUARD,
+  );
+  assert.throws(
+    () => assertEnvironmentAllowed({
+      AUTH_PROVIDER: "supabase",
+    } as unknown as NodeJS.ProcessEnv),
+    GUARD,
+  );
+});
+
+test("NODE_ENV vazio falha fechado (sem PGlite nem seed dev)", () => {
+  assert.throws(
+    () => assertEnvironmentAllowed({ NODE_ENV: "" } as unknown as NodeJS.ProcessEnv),
+    GUARD,
+  );
+});
+
+test("construtor e getDb com NODE_ENV ausente/vazio não criam banco", async () => {
+  const snapshot = snapshotEnv();
+  const base = mkdtempSync(join(tmpdir(), "gestconfeita-guard-"));
+  const dataDir = join(base, "pglite-nao-deve-existir");
+  try {
+    await __resetDbForTests();
+    for (const nodeEnv of [undefined, ""]) {
+      setEnv({
+        NODE_ENV: nodeEnv,
+        AUTH_PROVIDER: "supabase",
+        GESTCONFEITA_DB: undefined,
+        GESTCONFEITA_DB_DIR: dataDir,
+      });
+      assert.throws(() => new Database(dataDir), GUARD);
+      assert.throws(() => getDb(), GUARD);
+      assert.equal(existsSync(dataDir), false,
+        "NODE_ENV ausente/vazio não pode criar o banco de desenvolvimento");
+    }
+  } finally {
+    restoreEnv(snapshot);
+    await __resetDbForTests();
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test("construtor em produção não instancia PGlite nem cria diretório", () => {

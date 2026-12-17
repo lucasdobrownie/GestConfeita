@@ -23,14 +23,14 @@
   "scripts": {
     "build": "next build",
     "dev": "next dev --hostname 127.0.0.1 --port 3000",
-    "migrate:orbe": "node scripts/migrate-orbe.mjs",
+    "migrate:orbe": "NODE_ENV=development node scripts/migrate-orbe.mjs",
     "start": "next start --hostname 127.0.0.1 --port 3000",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "NODE_ENV=test node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "migrate:orbe-recipes": "node --import tsx scripts/migrate-orbe-recipes.ts",
-    "migrate:orbe-stock": "node --import tsx scripts/migrate-orbe-stock.ts",
-    "migrate:orbe-sales": "node --import tsx scripts/migrate-orbe-sales.ts",
-    "migrate:orbe-finance": "node --import tsx scripts/migrate-orbe-finance.ts"
+    "migrate:orbe-recipes": "NODE_ENV=development node --import tsx scripts/migrate-orbe-recipes.ts",
+    "migrate:orbe-stock": "NODE_ENV=development node --import tsx scripts/migrate-orbe-stock.ts",
+    "migrate:orbe-sales": "NODE_ENV=development node --import tsx scripts/migrate-orbe-sales.ts",
+    "migrate:orbe-finance": "NODE_ENV=development node --import tsx scripts/migrate-orbe-finance.ts"
   },
   "version": "1.0.0"
 }
