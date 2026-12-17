@@ -88,7 +88,10 @@ before(async () => {
 after(async () => { await db.close(); });
 
 test("categorias do sistema semeadas por empresa, idempotentes e protegidas", async () => {
-  // Viewer lê e dispara a semeadura da própria empresa.
+  // Semeadura é escrita: owner/admin (ou member liberado)
+  // semeia; viewer só lê o que já existe (038/Frente 2).
+  const seeded = await listFinanceCategories(db, owner);
+  assert.equal(seeded.items.length, 24);
   const first = await listFinanceCategories(db, viewer);
   assert.equal(first.items.length, 24);
   const venda = first.items.find((c) => c.systemKey === "venda_produtos");
@@ -472,7 +475,7 @@ test("imutabilidade via SQL direto e viewer sem escrita", async () => {
        idempotency_key, payload_hash, created_by)
      values ($1,'receber','Viewer tentando','2026-12-16','2026-12-20',
        10,'viewer-sql-titulo','hash',$2)`, [A, viewerA]),
-  /row-level security/);
+  /row-level security|sem_acesso_a_empresa/);
   // Member apagando título: nenhuma linha some.
   await db.queryAs(memberA,
     `delete from public.financial_entries
@@ -501,7 +504,7 @@ test("RLS: empresa B não vê nem usa dados da empresa A", async () => {
        idempotency_key, payload_hash, created_by)
      values ($1,'receber','Invasão','2026-12-16','2026-12-20',10,
        'invasao-sql-titulo','hash',$2)`, [A, ownerB]),
-  /row-level security/);
+  /row-level security|sem_acesso_a_empresa/);
 });
 
 test("saldo e status reconstruíveis das views", async () => {

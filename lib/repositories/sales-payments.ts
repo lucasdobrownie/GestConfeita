@@ -21,7 +21,7 @@
  *   pagamento reconcilia sem duplicar); estorno que volta a aguardar
  *   sinal cancela a demanda não iniciada, com histórico.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Database, Tx } from "@/lib/db/client";
 import {
   formatBrl, formatDateTimeTz, formatDateTz, renderMessageTemplate,
@@ -238,22 +238,35 @@ export async function registerSalesPayment(
         }
       }
 
+      // Comprovante já anexado: vínculo conferido pela função
+      // controlada (member sem liberação não lê o anexo direto).
+      if (input.proofAttachmentId) {
+        const ok = (await tx.query(
+          `select app.sales_attachment_for_payment($1,$2,$3) as ok`,
+          [ctx.companyId, input.proofAttachmentId, orderId],
+        )).rows[0] as any;
+        if (!ok?.ok) {
+          throw new ApiError(400, "comprovante_invalido",
+            "Comprovante não encontrado nesta encomenda/empresa.");
+        }
+      }
       // Comprovante enviado junto: anexo privado da encomenda.
+      // Sem RETURNING: member sem liberação financeira não lê o
+      // comprovante recém-criado (policy restritiva da 038).
       let proofAttachmentId = input.proofAttachmentId ?? null;
       if (proof) {
         const mime = validateAttachment(proof.bytes, proof.declaredType);
         savedPath = saveAttachmentFile(ctx.companyId, "encomenda",
           orderId, proof.bytes, mime);
-        const attachment = (await tx.query(
+        proofAttachmentId = randomUUID();
+        await tx.query(
           `insert into public.sales_attachments(
-             company_id, sales_order_id, purpose, storage_path,
+             id, company_id, sales_order_id, purpose, storage_path,
              original_name, mime_type, size_bytes, sha256, uploaded_by)
-           values ($1,$2,'comprovante',$3,$4,$5,$6,$7,$8)
-           returning id`,
-          [ctx.companyId, orderId, savedPath,
+           values ($1,$2,$3,'comprovante',$4,$5,$6,$7,$8,$9)`,
+          [proofAttachmentId, ctx.companyId, orderId, savedPath,
             sanitizeOriginalName(proof.originalName, mime), mime,
-            proof.bytes.length, proofSha, ctx.userId])).rows[0] as any;
-        proofAttachmentId = attachment.id;
+            proof.bytes.length, proofSha, ctx.userId]);
       }
 
       const payment = (await tx.query(
@@ -548,19 +561,31 @@ export async function addSalesAttachment(
       }
       savedPath = saveAttachmentFile(ctx.companyId, ownerKind, ownerId,
         input.bytes, mime);
-      const row = (await tx.query(
+      // Sem RETURNING do comprovante (member sem liberação não
+      // o lê de volta); o shape nasce dos dados já validados.
+      const attachmentId = randomUUID();
+      const originalName = sanitizeOriginalName(
+        input.originalName, mime);
+      const sha = sha256Hex(input.bytes);
+      await tx.query(
         `insert into public.sales_attachments(
-           company_id, customer_id, sales_order_id, sales_order_item_id,
-           payment_id, purpose, storage_path, original_name, mime_type,
-           size_bytes, sha256, uploaded_by)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         returning *`,
-        [ctx.companyId, customerId,
+           id, company_id, customer_id, sales_order_id,
+           sales_order_item_id, payment_id, purpose, storage_path,
+           original_name, mime_type, size_bytes, sha256, uploaded_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [attachmentId, ctx.companyId, customerId,
           itemId || paymentId ? null : orderId, itemId, paymentId,
-          input.purpose, savedPath,
-          sanitizeOriginalName(input.originalName, mime), mime,
-          input.bytes.length, sha256Hex(input.bytes), ctx.userId],
-      )).rows[0] as any;
+          input.purpose, savedPath, originalName, mime,
+          input.bytes.length, sha, ctx.userId]);
+      const row = {
+        id: attachmentId, customer_id: customerId,
+        sales_order_id: itemId || paymentId ? null : orderId,
+        sales_order_item_id: itemId, payment_id: paymentId,
+        purpose: input.purpose, original_name: originalName,
+        mime_type: mime, size_bytes: input.bytes.length,
+        sha256: sha, uploaded_by: ctx.userId,
+        created_at: now.toISOString(),
+      };
       if (orderId) {
         const order = await requireOrderTx(tx, ctx, orderId);
         await insertEventTx(tx, ctx, orderId, "anexo_adicionado",
@@ -596,11 +621,20 @@ export async function deleteSalesAttachment(
         `select * from public.sales_attachments
          where company_id=$1 and id=$2`,
         [ctx.companyId, attachmentId])).rows[0] as any;
+      const isAdmin = ["owner", "admin"].includes(role);
       if (!row) {
+        // Comprovante invisível para member sem liberação:
+        // excluir continua exigindo owner/admin (não é 404).
+        const purpose = (await tx.query(
+          `select app.sales_attachment_purpose($1,$2) as purpose`,
+          [ctx.companyId, attachmentId])).rows[0] as any;
+        if (purpose?.purpose === "comprovante" && !isAdmin) {
+          throw new ApiError(403, "requer_administrador",
+            "Excluir comprovante exige owner/admin.");
+        }
         throw new ApiError(404, "anexo_nao_encontrado",
           "Anexo não encontrado nesta empresa.");
       }
-      const isAdmin = ["owner", "admin"].includes(role);
       if (!isAdmin && (row.purpose === "comprovante"
         || row.uploaded_by !== ctx.userId)) {
         throw new ApiError(403, "requer_administrador",
@@ -665,6 +699,16 @@ export async function getSalesAttachmentFile(
        where company_id=$1 and id=$2 and deleted_at is null`,
       [ctx.companyId, attachmentId])).rows[0] as any;
     if (!row) {
+      // Restrito ≠ inexistente: a finalidade (só ela) vem da
+      // função controlada; metadados do comprovante não vazam.
+      const purpose = (await tx.query(
+        `select app.sales_attachment_purpose($1,$2) as purpose`,
+        [ctx.companyId, attachmentId])).rows[0] as any;
+      if (purpose?.purpose === "comprovante") {
+        requireFinancialAttachments(tx);
+      } else if (purpose?.purpose) {
+        requireAttachments(tx);
+      }
       throw new ApiError(404, "anexo_nao_encontrado",
         "Anexo não encontrado nesta empresa.");
     }

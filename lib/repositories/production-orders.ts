@@ -688,7 +688,7 @@ async function buildChecklistTx(
        order by sort_order`, [ctx.companyId, demand.recipe_version_id]))
       .rows as any[];
     const version = (await tx.query(
-      `select instructions from public.recipe_versions
+      `select instructions from public.recipe_versions_operational
        where company_id=$1 and id=$2`,
       [ctx.companyId, demand.recipe_version_id])).rows[0] as any;
     const steps: StepInput[] = [{

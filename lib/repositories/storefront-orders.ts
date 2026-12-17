@@ -27,7 +27,7 @@
  *   viewer nem fila com valores) e só ao cliente dono do token
  *   com sinal pendente — nunca no catálogo.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Database, Tx } from "@/lib/db/client";
 import { formatBrl } from "@/lib/domain/sales-messages";
 import { summarizePayments } from "@/lib/domain/sales-payments";
@@ -401,6 +401,12 @@ async function resolveTrackingTx(
        where a.company_id=s.company_id and a.slug=$1))`,
     [slug])).rows[0] as any;
   if (!settings) throw notFound();
+  // Empresa do slug revalidado = empresa do contexto da loja.
+  const contextCompany = (await tx.query(
+    `select app.current_storefront_company() as company_id`,
+  )).rows[0] as any;
+  if (contextCompany?.company_id !== settings.company_id)
+    throw notFound();
   const row = (await tx.query(
     `${ORDER_SELECT}
      where so.company_id=$1 and so.tracking_token_hash=$2
@@ -554,16 +560,19 @@ export async function uploadStorefrontProof(
             + "Fale com a loja.");
         savedPath = saveAttachmentFile(row.company_id, "encomenda",
           row.sales_order_id, file.bytes, mime);
-        const attachment = (await tx.query(
+        // Sem RETURNING: a loja só lê o comprovante depois de
+        // vinculado ao pedido (policy restritiva da 038).
+        const attachment = { id: randomUUID() };
+        await tx.query(
           `insert into public.sales_attachments(
-             company_id, sales_order_id, purpose, storage_path,
+             id, company_id, sales_order_id, purpose, storage_path,
              original_name, mime_type, size_bytes, sha256,
              uploaded_by, origin)
-           values ($1,$2,'comprovante',$3,$4,$5,$6,$7,null,'loja')
-           returning id`,
-          [row.company_id, row.sales_order_id, savedPath,
+           values ($1,$2,$3,'comprovante',$4,$5,$6,$7,$8,null,'loja')`,
+          [attachment.id, row.company_id, row.sales_order_id,
+            savedPath,
             sanitizeOriginalName(file.originalName, mime), mime,
-            file.bytes.length, proofSha])).rows[0] as any;
+            file.bytes.length, proofSha]);
         const updated = (await tx.query(
           `update public.storefront_orders
            set proof_attachment_id=$3, proof_submitted_at=$4,
@@ -820,8 +829,13 @@ export async function listStorefrontOrderQueue(
   db: Database, ctx: Ctx, opts?: StorefrontOrdersOpts,
 ) {
   const now = nowOf(opts);
-  // Limpeza anti-abuso/cotações vencidas (etapa 4), idempotente,
-  // na mesma sincronização da expiração — sem cron fingido.
+  // Exceção interna documentada ao contexto da loja: limpeza
+  // anti-abuso roda como servidor da loja, mas só depois de
+  // conferir que o usuário interno é membro desta empresa
+  // (companyId do contexto do servidor, nunca do navegador).
+  await db.asUser(ctx.userId, async (tx) => {
+    await roleOf(tx, ctx);
+  });
   await cleanupStorefrontAbuse(db,
     { now, companyId: ctx.companyId });
   return db.asUser(ctx.userId, async (tx) => {
@@ -1066,7 +1080,9 @@ export async function rejectStorefrontProof(
          where company_id=$1 and id=$2`,
         [ctx.companyId, row.id, newDeadline.toISOString()]);
       await tx.query(
-        `select app.extend_storefront_stock_hold($1,$2,$3)`,
+        `select app.extend_storefront_stock_hold($1,$2,
+           least($3::timestamptz,
+             now() + interval '30 days' - interval '1 minute'))`,
         [ctx.companyId, row.sales_order_id,
           newDeadline.toISOString()]);
       await insertPaymentEventTx(tx, row, {
@@ -1144,7 +1160,9 @@ export async function extendStorefrontDeadline(
        set deposit_deadline_at=$3 where company_id=$1 and id=$2`,
       [ctx.companyId, row.id, newDeadline.toISOString()]);
     await tx.query(
-      `select app.extend_storefront_stock_hold($1,$2,$3)`,
+      `select app.extend_storefront_stock_hold($1,$2,
+         least($3::timestamptz,
+           now() + interval '30 days' - interval '1 minute'))`,
       [ctx.companyId, row.sales_order_id,
         newDeadline.toISOString()]);
     await insertPaymentEventTx(tx, row, {

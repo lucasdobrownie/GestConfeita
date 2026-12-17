@@ -70,7 +70,7 @@ async function insertSetting(user: string, version: number, company = A) {
   return r.rows[0].id as string;
 }
 
-test("configuração: owner/admin criam, member/viewer não, todos leem", async () => {
+test("configuração: owner/admin criam e leem; member/viewer sem custo não", async () => {
   settingV1 = await insertSetting(ownerA, 1);
   const tax = await db.queryAs(
     adminA,
@@ -107,14 +107,24 @@ test("configuração: owner/admin criam, member/viewer não, todos leem", async 
     ),
     /row-level security/i,
   );
-  // Leitura de qualquer membro, inclusive viewer
-  for (const user of [ownerA, adminA, memberA, viewerA]) {
+  // pricing_settings carrega markup/custo (038): só
+  // owner/admin (ou member liberado) lê; member/viewer sem
+  // liberação não veem a linha.
+  for (const user of [ownerA, adminA]) {
     const r = await db.queryAs(
       user,
       `select id from public.pricing_settings where id=$1`,
       [settingV1],
     );
     assert.equal(r.rows.length, 1);
+  }
+  for (const user of [memberA, viewerA]) {
+    const r = await db.queryAs(
+      user,
+      `select id from public.pricing_settings where id=$1`,
+      [settingV1],
+    );
+    assert.equal(r.rows.length, 0);
   }
 });
 
@@ -249,12 +259,19 @@ test("uma única configuração ativa; ativa/arquivada imutáveis", async () => 
     );
   });
   const active = await db.queryAs(
-    viewerA,
+    ownerA,
     `select id from public.pricing_settings
      where company_id=$1 and status='ativa'`,
     [A],
   );
   assert.deepEqual(active.rows.map((r: any) => r.id), [settingV2]);
+  const activeViewer = await db.queryAs(
+    viewerA,
+    `select id from public.pricing_settings
+     where company_id=$1 and status='ativa'`,
+    [A],
+  );
+  assert.equal(activeViewer.rows.length, 0);
   // Arquivada é terminal: não reativa nem edita
   await assert.rejects(
     db.queryAs(
@@ -410,8 +427,20 @@ test("campos novos da ficha/variação com checks e imutabilidade", async () => 
 });
 
 test("snapshots: papéis por motivo e imutabilidade via SQL", async () => {
+  // Snapshot carrega custo: member sem liberação não grava
+  // simulação (038); owner grava.
+  await assert.rejects(
+    db.queryAs(
+      memberA,
+      `insert into public.pricing_snapshots
+         (company_id,product_variant_id,reason)
+       values ($1,$2,'simulacao_salva')`,
+      [A, variantA],
+    ),
+    /row-level security/i,
+  );
   const sim = await db.queryAs(
-    memberA,
+    ownerA,
     `insert into public.pricing_snapshots
        (company_id,product_variant_id,recipe_id,recipe_version_id,
         pricing_setting_id,payment_method_item_id,reason,is_complete,
@@ -421,7 +450,7 @@ test("snapshots: papéis por motivo e imutabilidade via SQL", async () => {
      values ($1,$2,$3,$4,$5,$6,'simulacao_salva',true,1,15,99,
              46.968947,4.696895,51.665842,3.444389,6,3,0.50,
              57.325101,113.532995,7.568866,$7) returning id`,
-    [A, variantA, recipeA, versionA, settingV1, paymentItemId, memberA],
+    [A, variantA, recipeA, versionA, settingV1, paymentItemId, ownerA],
   );
   snapshotSimId = sim.rows[0].id as string;
 
@@ -494,7 +523,7 @@ test("snapshots: papéis por motivo e imutabilidade via SQL", async () => {
     `select id from public.pricing_snapshots where id=$1`,
     [snapshotSimId],
   );
-  assert.equal(readViewer.rows.length, 1);
+  assert.equal(readViewer.rows.length, 0);
 });
 
 test("histórico de preço da variação: só owner/admin, imutável, com motivo", async () => {
@@ -620,15 +649,23 @@ test("revisões: unicidade por evento, papéis e resolução terminal", async ()
     [reviewId],
   );
   assert.equal(updViewer.rows.length, 0);
-  // Member resolve; reviewed_by/at são preenchidos
-  const resolved = await db.queryAs(
+  // Member sem liberação de custo não resolve (038/041);
+  // owner resolve e reviewed_by/at são preenchidos.
+  const updMember = await db.queryAs(
     memberA,
+    `update public.pricing_reviews set status='revisada'
+     where id=$1 returning id`,
+    [reviewId],
+  );
+  assert.equal(updMember.rows.length, 0);
+  const resolved = await db.queryAs(
+    ownerA,
     `update public.pricing_reviews set status='revisada'
      where id=$1 returning status, reviewed_by, reviewed_at`,
     [reviewId],
   );
   assert.equal(resolved.rows[0].status, "revisada");
-  assert.equal(resolved.rows[0].reviewed_by, memberA);
+  assert.equal(resolved.rows[0].reviewed_by, ownerA);
   assert.ok(resolved.rows[0].reviewed_at);
   // Resolução é terminal e valores antes/depois são imutáveis
   await assert.rejects(

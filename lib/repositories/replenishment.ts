@@ -110,7 +110,7 @@ async function plannedConsumptionTx(
       let versionId = link.recipe_version_id as string | null;
       if (!versionId) {
         const published = (await tx.query(
-          `select id from public.recipe_versions
+          `select id from public.recipe_versions_operational
            where company_id = $1 and recipe_id = $2
              and status = 'publicada'
            order by version_number desc limit 1`,
@@ -120,7 +120,7 @@ async function plannedConsumptionTx(
       if (!versionId) throw new ApiError(409, "sem_ficha_publicada",
         "Variação sem ficha publicada resolvida para simular consumo.");
       const version = (await tx.query(
-        `select yield_qty from public.recipe_versions
+        `select yield_qty from public.recipe_versions_operational
          where company_id = $1 and id = $2`,
         [ctx.companyId, versionId])).rows[0] as any;
       const scaleFactor = dec(link.scale_factor ?? 1);
@@ -207,8 +207,8 @@ async function getReplenishmentRaw(
       const expiryRows = (await tx.query(
         `select l.stock_item_id, l.lot_code, l.expires_at,
                 coalesce(b.qty_on_hand, 0) as qty
-         from public.stock_lots l
-         left join public.stock_lot_balances b
+         from public.stock_lots_operational l
+         left join public.stock_lot_balances_operational b
            on b.company_id = l.company_id and b.lot_id = l.id
          where l.company_id = $1 and l.expires_at is not null
            and coalesce(b.qty_on_hand, 0) > 0

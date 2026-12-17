@@ -23,7 +23,7 @@
  *   aqui. Custo, margem, saldo exato, Pix e dado de cliente
  *   nunca aparecem em resposta pública.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Database, Tx } from "@/lib/db/client";
 import {
   formatPhoneBR, normalizePhoneBR, normalizeUf,
@@ -163,10 +163,20 @@ async function resolveStoreTx(
   }
   if (!settings) throw notFound();
   const companyId = settings.company_id as string;
+  // Contexto confiável: a empresa do slug revalidado (loja
+  // ligada, empresa ativa) tem de ser a do contexto da
+  // transação — slug trocado entre resolução e transação não
+  // atravessa para outra empresa.
+  const contextCompany = (await tx.query(
+    `select app.current_storefront_company() as company_id`,
+  )).rows[0] as any;
+  if (contextCompany?.company_id !== companyId) throw notFound();
   const ctx: Ctx = { userId: null, companyId, actorKind: "loja" };
+  // Pix só pela função controlada (a loja não lê a tabela
+  // privada direto — 038).
   const priv = (await tx.query(
-    `select * from public.storefront_private_settings
-     where company_id = $1`, [companyId])).rows[0] as any ?? null;
+    `select * from app.storefront_pix_for_checkout($1)`,
+    [companyId])).rows[0] as any ?? null;
   const salesSettings = await settingsTx(tx, ctx);
   return { companyId, slug: settings.slug, settings, priv,
     salesSettings, timezone: salesSettings.timezone, ctx };
@@ -368,7 +378,7 @@ async function priceCartTx(
       const version = (await tx.query(
         `select rv.id, rv.yield_qty, rv.prep_minutes,
            rv.labor_minutes
-         from public.recipe_versions rv
+         from public.recipe_versions_operational rv
          join public.recipes r
            on r.company_id = rv.company_id and r.id = rv.recipe_id
           and r.status = 'ativa' and r.deleted_at is null
@@ -490,15 +500,10 @@ const contactHashOf = (normalizedWhatsapp: string) =>
 async function findCustomerByContactTx(
   tx: Tx, companyId: string, normalizedWhatsapp: string,
 ) {
+  // Cliente manual só pelo contato exato, campos mínimos
+  // (função controlada da 038/041; a loja não varre clientes).
   return (await tx.query(
-    `select c.* from public.customer_contacts cc
-     join public.customers c
-       on c.company_id = cc.company_id and c.id = cc.customer_id
-      and c.deleted_at is null
-     where cc.company_id = $1 and cc.deleted_at is null
-       and cc.kind in ('whatsapp','telefone')
-       and cc.normalized_value = $2
-     order by cc.is_primary desc, cc.created_at limit 1`,
+    `select * from app.storefront_find_customer_by_contact($1,$2)`,
     [companyId, normalizedWhatsapp])).rows[0] as any ?? null;
 }
 
@@ -598,16 +603,9 @@ async function evaluateCouponTx(
   if (coupon.first_purchase_only && input.normalizedWhatsapp) {
     const customer = await findCustomerByContactTx(
       tx, store.companyId, input.normalizedWhatsapp);
-    if (customer && !customer.anonymized_at) {
-      const prior = (await tx.query(
-        `select count(*)::int as total from public.sales_orders
-         where company_id = $1 and customer_id = $2
-           and document_kind = 'encomenda'
-           and status <> 'cancelado' and deleted_at is null`,
-        [store.companyId, customer.id])).rows[0] as any;
-      if (Number(prior.total) > 0)
-        return invalid(generic);
-    }
+    if (customer && !customer.anonymized_at
+        && customer.has_prior_order)
+      return invalid(generic);
   }
   return { coupon, code,
     discountCents: discount.discountCents,
@@ -680,13 +678,33 @@ async function capacityForWindowTx(
   const working = plannedDate
     ? isWorkingDateKey(plannedDate, settings, capacityDays)
     : false;
+  // Capacidade geral; sem ela, soma a individual ativa dos
+  // membros no dia planejado pela função agregada (sem
+  // user_id — 038). Sem nenhuma configurada: desconhecida.
+  let dailyCapacity = settings.dailyCapacityMinutes;
+  if (dailyCapacity === null && plannedDate && working
+      && !exception) {
+    const memberRows = (await tx.query(
+      `select * from app.storefront_production_capacity($1)`,
+      [store.companyId])).rows as any[];
+    const [y, m, d] = plannedDate.split("-").map(Number);
+    const isoWeekday = ((new Date(Date.UTC(y, m - 1, d))
+      .getUTCDay() + 6) % 7) + 1;
+    const active = memberRows.filter((r) => r.is_active
+      && r.daily_capacity_minutes !== null
+      && (!r.working_days
+        || (r.working_days as any[]).map(Number)
+          .includes(isoWeekday)));
+    if (active.length)
+      dailyCapacity = active.reduce(
+        (sum, r) => sum + Number(r.daily_capacity_minutes), 0);
+  }
   const capacityMinutes = !plannedDate ? null
     : exception
       ? (exception.isOpen
-        ? (exception.capacityMinutes
-          ?? settings.dailyCapacityMinutes)
+        ? (exception.capacityMinutes ?? dailyCapacity)
         : 0)
-      : working ? settings.dailyCapacityMinutes : 0;
+      : working ? dailyCapacity : 0;
   base.capacityMinutes = capacityMinutes;
   const acceptWithout = Boolean(
     store.settings.accept_made_to_order_without_capacity);
@@ -710,32 +728,10 @@ async function capacityForWindowTx(
   // + demandas não alocadas) + pedidos da loja aguardando sinal
   // dentro do prazo, que ainda não viraram demanda.
   const loadRows = (await tx.query(
-    `select
-       coalesce((select sum(estimated_active_minutes)
-         from public.production_orders
-         where company_id = $1 and planned_date = $2
-           and status in ('planejada','aguardando_material',
-             'pronta_para_iniciar','em_andamento','pausada',
-             'bloqueada')), 0)
-       + coalesce((select sum(ceil(estimated_active_minutes
-             * (qty_required - qty_allocated) / qty_required))
-           from public.production_demands
-           where company_id = $1 and is_current
-             and planned_date = $2
-             and status in ('pendente','planejada','em_producao',
-               'parcialmente_concluida','bloqueada')
-             and qty_allocated < qty_required), 0)
-       + coalesce((select sum(so.estimated_production_minutes)
-           from public.storefront_orders so
-           join public.sales_orders o
-             on o.company_id = so.company_id
-            and o.id = so.sales_order_id
-           where so.company_id = $1
-             and so.production_planned_date = $2
-             and o.status = 'aguardando_sinal'
-             and so.deposit_deadline_at > $3), 0)
+    `select app.storefront_production_load($1,$2,$3)
        as load_minutes`,
-    [store.companyId, plannedDate, now.toISOString()])).rows[0] as any;
+    [store.companyId, plannedDate, now.toISOString()],
+  )).rows[0] as any;
   const load = Number(loadRows.load_minutes ?? 0);
   base.loadMinutes = load;
   if (load + (estimate.minutes ?? 0) > (capacityMinutes ?? 0))
@@ -931,6 +927,8 @@ async function computeQuoteTx(
     windowStart: Date;
     now: Date;
     lockCoupon?: boolean;
+    /** Checkout: trava idempotência/janela/capacidade antes de contar. */
+    checkoutIdempotencyKey?: string;
   },
 ): Promise<QuoteComputation> {
   const issues: Issue[] = [];
@@ -944,6 +942,27 @@ async function computeQuoteTx(
       message: "Esta loja não faz entrega." });
   const { lines, warnings } = await priceCartTx(
     tx, store, input.items);
+  if (input.checkoutIdempotencyKey) {
+    // Ordem uniforme de travas (038): idempotência → janela →
+    // capacidade, ANTES de contar janela/capacidade/estoque.
+    // O dia planejado é derivado aqui só para a chave da trava;
+    // a conta de capacidade continua em validateWindowTx.
+    let plannedDate: string | null = null;
+    const estimate = estimateProductionMinutes(lines);
+    if (estimate.hasMadeToOrder) {
+      const prodSettings = await productionSettingsTx(
+        tx, store.ctx);
+      const capacityDays = await capacityDaysMapTx(tx, store.ctx);
+      plannedDate = plannedDateForDemand({
+        dueAt: demandDueAt(input.windowStart, prodSettings),
+        now: input.now, timezone: store.timezone,
+        settings: prodSettings, capacityDays }).plannedDate;
+    }
+    await tx.query(
+      `select app.storefront_checkout_lock($1,$2,$3,$4)`,
+      [store.companyId, input.windowStart.toISOString(),
+       plannedDate, input.checkoutIdempotencyKey]);
+  }
   if (!lines.length)
     issues.push({ code: "carrinho_vazio",
       message: "Nenhum item do carrinho está disponível nesta loja." });
@@ -1434,9 +1453,15 @@ export async function checkoutStorefrontOrder(
     const trackingToken = trackingTokenFor(
       store.companyId, input.idempotencyKey);
 
-    // Idempotência antes de tudo: retry não duplica pedido,
-    // cupom nem espera.
-    const existing = (await tx.query(
+    // Trava de idempotência antes de conferir o retry: quem
+    // chega depois enxerga o pedido de quem chegou primeiro.
+    await tx.query(
+      `select app.storefront_checkout_lock($1,null,null,$2)`,
+      [store.companyId, input.idempotencyKey]);
+    const existingRef = (await tx.query(
+      `select * from app.storefront_checkout_existing($1,$2)`,
+      [store.companyId, input.idempotencyKey])).rows[0] as any;
+    const existing = existingRef ? (await tx.query(
       `select so.*, o.* , so.id as storefront_order_id,
          so.payment_method, so.payment_state, so.deposit_amount,
          so.deposit_deadline_at
@@ -1444,10 +1469,11 @@ export async function checkoutStorefrontOrder(
        join public.sales_orders o
          on o.company_id = so.company_id
         and o.id = so.sales_order_id
-       where so.company_id = $1 and so.idempotency_key = $2`,
-      [store.companyId, input.idempotencyKey])).rows[0] as any;
+       where so.company_id = $1 and so.id = $2`,
+      [store.companyId, existingRef.storefront_order_id],
+    )).rows[0] as any : null;
     if (existing) {
-      if (existing.payload_hash !== payloadHash)
+      if (existingRef.payload_hash !== payloadHash)
         throw new ApiError(409, "chave_idempotencia_reutilizada",
           "Esta tentativa de compra já foi usada com outros "
           + "dados. Recarregue a loja e tente de novo.");
@@ -1486,7 +1512,8 @@ export async function checkoutStorefrontOrder(
       couponCode: cart.couponCode ?? null,
       normalizedWhatsapp: whatsapp,
       windowStart: new Date(cart.windowStartAt), now,
-      lockCoupon: true });
+      lockCoupon: true,
+      checkoutIdempotencyKey: input.idempotencyKey });
     const expired = quoteRow.status !== "ativa"
       || new Date(quoteRow.expires_at).getTime() <= now.getTime();
     const changed = contentHash(quoteSnapshot(q))
@@ -1523,8 +1550,9 @@ export async function checkoutStorefrontOrder(
 
     // Cliente visitante: cria/reaproveita dentro da empresa pelo
     // contato normalizado, sem devolver dado existente.
-    let customer = await findCustomerByContactTx(
+    const foundCustomer = await findCustomerByContactTx(
       tx, store.companyId, whatsapp);
+    let customer = foundCustomer;
     let customerCreated = false;
     if (customer?.anonymized_at) customer = null;
     if (customer?.status === "bloqueado")
@@ -1543,12 +1571,10 @@ export async function checkoutStorefrontOrder(
           input.marketingConsent ? "loja_checkout" : null],
       )).rows[0] as any;
       customerCreated = true;
-      const shared = (await tx.query(
-        `select 1 from public.customer_contacts
-         where company_id = $1 and deleted_at is null
-           and kind in ('whatsapp','telefone')
-           and normalized_value = $2 limit 1`,
-        [store.companyId, whatsapp])).rows.length > 0;
+      // Contato compartilhado só existe se o contato já era de
+      // cliente anonimizado (achado pela função e não
+      // reaproveitado); sem achado, o contato é novo.
+      const shared = Boolean(foundCustomer?.anonymized_at);
       await tx.query(
         `insert into public.customer_contacts(
            company_id, customer_id, kind, value, normalized_value,
@@ -1600,38 +1626,37 @@ export async function checkoutStorefrontOrder(
         state: uf, reference: a.reference?.trim() || null,
       };
       if (input.saveAddress) {
-        const same = (await tx.query(
-          `select id from public.customer_addresses
-           where company_id = $1 and customer_id = $2
-             and deleted_at is null
-             and coalesce(zip_code,'') = coalesce($3,'')
-             and lower(coalesce(street,'')) = lower($4)
-             and coalesce(number,'') = $5
-             and lower(coalesce(district,'')) = lower($6)
-           limit 1`,
-          [store.companyId, customer.id, zip,
-            addressSnapshot.street, addressSnapshot.number,
-            addressSnapshot.district])).rows[0] as any;
+        // Endereços salvos só pela função controlada (cliente
+        // manual não é varrido pela loja — 038).
+        const savedAddresses = (await tx.query(
+          `select * from app.storefront_customer_addresses($1,$2)`,
+          [store.companyId, customer.id])).rows as any[];
+        const same = savedAddresses.find((addr) =>
+          (addr.zip_code ?? "") === (zip ?? "")
+          && String(addr.street ?? "").toLowerCase()
+            === addressSnapshot.street.toLowerCase()
+          && (addr.number ?? "") === addressSnapshot.number
+          && String(addr.district ?? "").toLowerCase()
+            === addressSnapshot.district.toLowerCase());
         if (same) addressId = same.id;
         else {
-          const hasDefault = (await tx.query(
-            `select 1 from public.customer_addresses
-             where company_id = $1 and customer_id = $2
-               and deleted_at is null and is_default limit 1`,
-            [store.companyId, customer.id])).rows.length > 0;
-          addressId = ((await tx.query(
+          const hasDefault = savedAddresses.some(
+            (addr) => addr.is_default);
+          // Sem RETURNING: endereço de cliente manual não é
+          // legível pela loja até virar pedido da loja.
+          addressId = randomUUID();
+          await tx.query(
             `insert into public.customer_addresses(
-               company_id, customer_id, label, zip_code, street,
+               id, company_id, customer_id, label, zip_code, street,
                number, complement, district, city, state,
                reference, is_default)
-             values ($1,$2,'Entrega (loja)',$3,$4,$5,$6,$7,$8,$9,
-                     $10,$11) returning id`,
-            [store.companyId, customer.id, zip,
+             values ($1,$2,$3,'Entrega (loja)',$4,$5,$6,$7,$8,$9,
+                     $10,$11,$12)`,
+            [addressId, store.companyId, customer.id, zip,
               addressSnapshot.street, addressSnapshot.number,
               addressSnapshot.complement,
               addressSnapshot.district, addressSnapshot.city, uf,
-              addressSnapshot.reference, !hasDefault],
-          )).rows[0] as any).id;
+              addressSnapshot.reference, !hasDefault]);
         }
       }
     }

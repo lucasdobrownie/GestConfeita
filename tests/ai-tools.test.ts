@@ -118,7 +118,7 @@ before(async () => {
       openingDate: "2026-12-01", isActive: true, isDefault: true,
     }), undefined, { now: DEC16 });
   const settle = (input: any, now: Date) =>
-    createFinanceSettlement(db, member,
+    createFinanceSettlement(db, owner,
       parseOrThrow(financeSettlementSchema, {
         accountId: banco.id, method: "pix",
         idempotencyKey: key("baixa"), ...input,
@@ -131,7 +131,7 @@ before(async () => {
     description: "Sinal da encomenda do exemplo",
   }, DEC16);
   // Compra de R$ 300 em aberto (ativo/estoque, fora do lucro).
-  await createFinanceEntry(db, member,
+  await createFinanceEntry(db, owner,
     parseOrThrow(financeEntrySchema, {
       kind: "pagar", description: "Compra de insumos do exemplo",
       categoryId: categoryId("estoque_insumos"),
@@ -147,7 +147,7 @@ before(async () => {
     description: "Saldo da encomenda do exemplo",
   }, JAN10);
   // Taxa do cartão R$ 18 (título de despesa + baixa alocada).
-  const fee = await createFinanceEntry(db, member,
+  const fee = await createFinanceEntry(db, owner,
     parseOrThrow(financeEntrySchema, {
       kind: "pagar", description: "Taxa do cartão do exemplo",
       categoryId: categoryId("taxas_pagamento"),
@@ -161,7 +161,7 @@ before(async () => {
     allocations: [{ entryId: fee.entry!.id, amount: 18 }],
   }, JAN10);
   // Aluguel de janeiro R$ 500, título + baixa alocada.
-  const rent = await createFinanceEntry(db, member,
+  const rent = await createFinanceEntry(db, owner,
     parseOrThrow(financeEntrySchema, {
       kind: "pagar", description: "Aluguel de janeiro",
       categoryId: categoryId("aluguel"),

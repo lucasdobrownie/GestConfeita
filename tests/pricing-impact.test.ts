@@ -76,6 +76,11 @@ before(async () => {
     insert into public.company_members(company_id,user_id,role) values
       ('${A}','${ownerA}','owner'),('${A}','${memberA}','member'),
       ('${A}','${viewerA}','viewer');
+    -- Member resolve revisão com liberação financeira (038);
+    -- sem liberação a negação é coberta na matriz.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
   `);
   // Chocolate 350g × 0,02 = 7,00; leite condensado no componente.
   chocolateId = (await saveIngredient(db, ctx, {

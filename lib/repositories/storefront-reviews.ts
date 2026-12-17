@@ -112,6 +112,11 @@ export async function submitStorefrontReview(
          where a.company_id = s.company_id and a.slug = $1))`,
       [slug])).rows[0] as any;
     if (!settings) throw notFound();
+    const contextCompany = (await tx.query(
+      `select app.current_storefront_company() as company_id`,
+    )).rows[0] as any;
+    if (contextCompany?.company_id !== settings.company_id)
+      throw notFound();
     const row = (await tx.query(
       `select so.id as storefront_order_id, so.sales_order_id,
          so.company_id, o.status as order_status,

@@ -865,13 +865,13 @@ test("RLS duas empresas e papéis nas tabelas da etapa 3", async () => {
        company_id, kind, description, amount, frequency, starts_on,
        created_by)
      values ($1,'pagar','Regra viewer',10,'mensal','2027-01-01',$2)`,
-    [A, viewerA]), /row-level security/);
+    [A, viewerA]), /row-level security|sem_acesso_a_empresa/);
   await sqlRejects(db.queryAs(memberA,
     `insert into public.financial_recurring_rules(
        company_id, kind, description, amount, frequency, starts_on,
        created_by)
      values ($1,'pagar','Regra member',10,'mensal','2027-01-01',$2)`,
-    [A, memberA]), /row-level security/);
+    [A, memberA]), /row-level security|sem_acesso_a_empresa/);
   // Member concilia/importa, mas não parcela nem cadastra regra.
   const state = await getReconciliation(db, member,
     { accountId: bancoId });

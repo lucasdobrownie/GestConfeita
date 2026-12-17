@@ -472,13 +472,13 @@ async function resolveItemsTx(
       let yieldQty: number | null = null;
       if (versionId) {
         const v = (await tx.query(
-          `select yield_qty from public.recipe_versions
+          `select yield_qty from public.recipe_versions_operational
            where company_id=$1 and id=$2`,
           [ctx.companyId, versionId])).rows[0] as any;
         yieldQty = v ? Number(v.yield_qty) : null;
       } else {
         const v = (await tx.query(
-          `select id, yield_qty from public.recipe_versions
+          `select id, yield_qty from public.recipe_versions_operational
            where company_id=$1 and recipe_id=$2 and status='publicada'
            order by version_number desc limit 1`,
           [ctx.companyId, link.recipe_id])).rows[0] as any;

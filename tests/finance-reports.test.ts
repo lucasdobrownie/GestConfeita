@@ -624,7 +624,9 @@ test("migração antiga: staging, pago/aberto, exemplo, casamento Fase 5",
        where company_id=$1`, [A])).total);
     assert.equal(settlementsAfter, settlementsBefore + 1);
     // Exemplo fora; erro relatado.
-    const status = await getLegacyFinanceStatus(db, viewer);
+    await rejects(getLegacyFinanceStatus(db, viewer),
+      "financeiro_restrito");
+    const status = await getLegacyFinanceStatus(db, admin);
     assert.ok(status.summary.some((s: any) =>
       s.status === "ignorado" && s.isExample));
     assert.ok(status.pendencies.some((p: any) =>

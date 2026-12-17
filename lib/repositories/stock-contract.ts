@@ -142,22 +142,16 @@ async function loadItemsTx(
       locationId: input.locationId ?? null,
       name: itemName(row), lots: [], available: Dec.zero() });
   }
+  // Views operacionais (038/041): lote sem custo de aquisição e
+  // saldo/reservado por quantidade — vale para member/viewer e
+  // para a loja, que não leem as tabelas base. Reservas vencidas
+  // já foram expiradas por expireDueTx antes desta leitura.
   const lotRows = (await tx.query(
     `select l.*, coalesce(b.qty_on_hand, 0) as qty_on_hand,
-            coalesce(r.reserved, 0) as qty_reserved
-     from public.stock_lots l
-     left join public.stock_lot_balances b
+            coalesce(b.qty_reserved, 0) as qty_reserved
+     from public.stock_lots_operational l
+     left join public.stock_lot_balances_operational b
        on b.company_id = l.company_id and b.lot_id = l.id
-     left join (
-       select rl.company_id, rl.lot_id,
-              sum(rl.qty_reserved - rl.qty_consumed) as reserved
-       from public.stock_reservation_lines rl
-       join public.stock_reservations r
-         on r.company_id = rl.company_id and r.id = rl.reservation_id
-       where r.status = 'ativa'
-         and (r.expires_at is null or r.expires_at > now())
-       group by rl.company_id, rl.lot_id
-     ) r on r.company_id = l.company_id and r.lot_id = l.id
      where l.company_id = $1 and l.stock_item_id = any($2::uuid[])`,
     [ctx.companyId, itemIds])).rows as any[];
   const today = dateOf(new Date());
@@ -260,7 +254,7 @@ async function reservationDetailTx(
      from public.stock_reservation_lines rl
      join public.stock_items s
        on s.company_id = rl.company_id and s.id = rl.stock_item_id
-     join public.stock_lots lot
+     join public.stock_lots_operational lot
        on lot.company_id = rl.company_id and lot.id = rl.lot_id
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
@@ -402,6 +396,20 @@ export async function reserveStockTx(
       });
     }
   }
+  // Espera da loja tem teto de 7 dias no SQL (040): prazo de
+  // pagamento configurado no teto (10080 min) ou relógio da
+  // aplicação à frente do banco não pode estourar a espera —
+  // limita ao teto real, sem prorrogar o prazo do pedido.
+  let effectiveExpiresAt = input.expiresAt ?? null;
+  if (input.sourceType === "loja" && effectiveExpiresAt) {
+    const cap = (await tx.query(
+      `select (now() + interval '7 days' - interval '1 minute')
+         as cap`)).rows[0] as any;
+    const capDate = new Date(cap.cap);
+    if (new Date(effectiveExpiresAt) > capDate) {
+      effectiveExpiresAt = capDate.toISOString();
+    }
+  }
   const result = (await tx.query<{ result: any }>(
     `select app.create_stock_reservation($1::jsonb) as result`,
     [JSON.stringify({
@@ -411,7 +419,7 @@ export async function reserveStockTx(
       sourceType: input.sourceType,
       sourceId: input.sourceId,
       sourceKind: input.sourceKind ?? "reserva",
-      expiresAt: input.expiresAt ?? null,
+      expiresAt: effectiveExpiresAt,
       lines,
       auditSummary: {
         sourceType: input.sourceType, sourceId: input.sourceId,
@@ -872,7 +880,7 @@ export async function consumeReservationPartialTx(
     `select rl.*, lot.lot_code, lot.expires_at as lot_expires_at,
             lot.received_at as lot_received_at, lot.status as lot_status
      from public.stock_reservation_lines rl
-     join public.stock_lots lot
+     join public.stock_lots_operational lot
        on lot.company_id = rl.company_id and lot.id = rl.lot_id
      where rl.company_id = $1 and rl.reservation_id = $2
        and rl.qty_reserved > rl.qty_consumed

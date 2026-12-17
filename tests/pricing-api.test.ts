@@ -178,7 +178,13 @@ test("papéis: member simula/salva/revisa, não aplica/configura; viewer só lê
     includeInactive: "false", format: "json",
   });
   assert.ok(report.total >= 1);
-  const reviews = await pricing.listPricingReviews(db, viewerCtx, {
+  // Revisão expõe custo/sugerido: viewer não lista (038);
+  // member com liberação lista e resolve.
+  await assert.rejects(
+    pricing.listPricingReviews(db, viewerCtx, {
+      page: 1, pageSize: 20, status: "pendente",
+    }), (e: any) => e.code === "custos_restritos");
+  const reviews = await pricing.listPricingReviews(db, memberCtx, {
     page: 1, pageSize: 20, status: "pendente",
   });
   assert.ok(reviews.total >= 1);
