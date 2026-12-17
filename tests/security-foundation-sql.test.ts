@@ -185,15 +185,15 @@ test("audit_logs: sem escrita direta; log_audit valida ator/empresa",
        values ($1,'forjado','x')`, [A]), /permission denied/);
     // Membro registra na própria empresa, ator derivado.
     await db.queryAs(memberA,
-      `select app.log_audit($1,'teste_membro','companies',$1,
+      `select app.log_audit($1,'create','categories',$1,
               '{}'::jsonb)`, [A]);
     const row = (await admin(
       `select actor_user_id from public.audit_logs
-        where company_id=$1 and action='teste_membro'`, [A]))[0];
+        where company_id=$1 and action='create' and entity='categories'`, [A]))[0];
     assert.equal(row.actor_user_id, memberA);
     // Outra empresa, não.
     await assert.rejects(db.queryAs(memberA,
-      `select app.log_audit($1,'invasao','companies',$1,
+      `select app.log_audit($1,'create','categories',$1,
               '{}'::jsonb)`, [B]), /sem_acesso_a_empresa/);
     // Leitura continua owner/admin.
     const asMember = await db.queryAs(memberA,
@@ -205,19 +205,19 @@ test("audit_logs: sem escrita direta; log_audit valida ator/empresa",
     // audit() do servidor: membro e loja.
     await db.asUser(memberA, (tx) => audit(tx,
       { userId: memberA, companyId: A },
-      "via_repositorio", "companies", A, {}));
+      "update", "categories", A, {}));
     await db.asStorefrontServer(A, (tx) => audit(tx,
       { userId: null, companyId: A, actorKind: "loja" },
-      "via_loja", "companies", A, {}));
+      "storefront_checkout", "sales_orders", A, {}));
     const loja = (await admin(
       `select actor_user_id, summary->>'actorKind' kind
          from public.audit_logs
-        where company_id=$1 and action='via_loja'`, [A]))[0];
+        where company_id=$1 and action='storefront_checkout'`, [A]))[0];
     assert.equal(loja.actor_user_id, null);
     assert.equal(loja.kind, "loja");
     await assert.rejects(db.asStorefrontServer(A, (tx) => audit(tx,
       { userId: null, companyId: B, actorKind: "loja" },
-      "invasao_loja", "companies", B, {})),
+      "storefront_checkout", "sales_orders", B, {})),
       /sem_acesso_a_empresa/);
   });
 
@@ -379,7 +379,8 @@ test("loja escopada: empresa A não lê/escreve B nem altera governança/Pix/fin
       const own = await tx.query(
         `select id from public.customers where id=$1`,
         [customerA]);
-      assert.equal(own.rows.length, 1);
+      // Cliente manual não é leitura geral da loja (038).
+      assert.equal(own.rows.length, 0);
       const other = await tx.query(
         `select id from public.customers where id=$1`,
         [customerB]);
@@ -393,14 +394,13 @@ test("loja escopada: empresa A não lê/escreve B nem altera governança/Pix/fin
          values ($1,'Invasor')`, [B], /row-level security/);
       // Pix: lê o da própria empresa, não o da outra, não altera.
       const pixOwn = await tx.query(
-        `select pix_key from public.storefront_private_settings
-          where company_id=$1`, [A]);
+        `select pix_key from app.storefront_pix_for_checkout($1)`,
+        [A]);
       assert.equal((pixOwn.rows[0] as any).pix_key,
         "pix-a@example.com");
-      const pixOther = await tx.query(
-        `select pix_key from public.storefront_private_settings
-          where company_id=$1`, [B]);
-      assert.equal(pixOther.rows.length, 0);
+      await rejectsInTx(tx,
+        `select pix_key from app.storefront_pix_for_checkout($1)`,
+        [B], /sem_acesso_a_empresa/);
       await rejectsInTx(tx,
         `update public.storefront_private_settings
             set pix_key='invasor@example.com'
@@ -497,8 +497,8 @@ test("estoque: reserva não passa do disponível do lote",
     `);
     const payload = (qty: number, key: string) => JSON.stringify({
       companyId: A, idempotencyKey: key,
-      payloadHash: "a".repeat(64), sourceType: "teste",
-      sourceId: customerA, sourceKind: "reserva",
+      payloadHash: "a".repeat(64), sourceType: "encomenda",
+      sourceId: customerA, sourceKind: "produtos",
       lines: [{ stockItemId: item.id, lotId: lot.id,
                 locationId: location.id, qtyReserved: qty }],
     });

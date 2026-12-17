@@ -460,18 +460,15 @@ test("financeiro: owner/admin completos; member/viewer sem caixa nem relatório"
     jsonLacks(accounts, "12345", "123.45");
   }
 
-  // Escrita financeira operacional do member continua, mas o retorno
-  // não vira leitura do valor lançado.
-  const created = await createFinanceEntry(db, member,
+  // Título manual é financeiro puro (038): member sem
+  // liberação não escreve, com erro claro — escrita vinculada
+  // à encomenda que ele opera segue pelo fluxo de pagamento.
+  await rejects(createFinanceEntry(db, member,
     parseOrThrow(financeEntrySchema, {
       kind: "pagar", description: "Despesa operacional matriz",
       accrualDate: "2026-12-16", dueDate: "2026-12-21",
       amount: 77.77, idempotencyKey: key("despesa-member"),
-    }));
-  assert.ok(created.entry!.id);
-  lacks(created, "amount", "amountCents", "openCents",
-    "allocatedCents");
-  jsonLacks(created, "7777", "77.77");
+    })), "financeiro_restrito");
 });
 
 test("precificação e receita: custo/margem omitidos sem liberação", async () => {
@@ -493,13 +490,11 @@ test("precificação e receita: custo/margem omitidos sem liberação", async ()
   const ownerSim = await simulateVariantPricing(
     db, owner, variantId, {});
   assert.ok(has(ownerSim, "fullCost") || has(ownerSim, "recipeCost"));
-  const memberSim = await simulateVariantPricing(
-    db, member, variantId, {});
-  lacks(memberSim, "fullCost", "unitFullCost", "minimumPrice",
-    "suggestedPrice", "suggestedRoundedPrice", "estimatedProfit",
-    "contributionMargin", "profitMarginPct", "realizedMarkupPct",
-    "targetMarkupPct", "recipeCost");
-  jsonLacks(memberSim, "15.75");
+  // Simulação lê pricing_settings/custo (038): sem liberação
+  // de custo, member é recusado com erro claro em vez de
+  // receber simulação mascarada/incompleta.
+  await rejects(simulateVariantPricing(db, member, variantId, {}),
+    "custos_restritos");
 
   const query = {
     q: "", page: 1, pageSize: 50, sort: "nome", order: "asc",

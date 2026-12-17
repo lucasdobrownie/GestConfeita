@@ -406,7 +406,11 @@ test("modelos de checklist e capacidade por membro", async () => {
     }));
   assert.equal(capacity.item.dailyCapacityMinutes, 360);
   assert.equal(capacity.item.displayName, "Equipe A");
-  const members = await listProductionMemberCapacity(db, viewer);
+  // Capacidade individual é configuração (038): viewer não
+  // lê os itens; admin lê.
+  const membersViewer = await listProductionMemberCapacity(db, viewer);
+  assert.equal(membersViewer.items.length, 0);
+  const members = await listProductionMemberCapacity(db, admin);
   assert.equal(members.items.length, 1);
   assert.equal(members.members.length, 4);
 });
