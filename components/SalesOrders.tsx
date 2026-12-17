@@ -197,7 +197,7 @@ export default function SalesOrders(
     <div className="mx-auto max-w-5xl px-4 pb-24">
       <header className="py-5">
         <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">
-          DOCEFLUXO · NÚCLEO OPERACIONAL
+          GESTCONFEITA · NÚCLEO OPERACIONAL
         </p>
         <h1 className="text-3xl font-bold">
           {isQuote ? "Orçamentos" : "Encomendas"}

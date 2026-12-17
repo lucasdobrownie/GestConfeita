@@ -381,7 +381,7 @@ export default function RecipeEditor() {
   );
   const header = (
     <header className="py-5">
-      <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">DOCEFLUXO · NÚCLEO OPERACIONAL</p>
+      <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">GESTCONFEITA · NÚCLEO OPERACIONAL</p>
       <h1 className="text-3xl font-bold">Receitas</h1>
       <p className="text-sm opacity-70">Fichas técnicas e custo por receita — ambiente privado de desenvolvimento, Fase 3.</p>
     </header>

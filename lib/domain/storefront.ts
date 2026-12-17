@@ -18,7 +18,7 @@ export const RESERVED_STOREFRONT_SLUGS = [
   "receitas", "precificacao", "relatorios", "agenda", "compras",
   "inventario", "fornecedores", "ingredientes",
   "loja-configuracoes", "static", "assets", "suporte", "ajuda",
-  "termos", "privacidade", "docefluxo", "null", "undefined",
+  "termos", "privacidade", "gestconfeita", "null", "undefined",
   "public", "auth", "webhook", "webhooks",
 ] as const;
 

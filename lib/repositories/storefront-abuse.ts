@@ -32,16 +32,16 @@ const sha256 = (v: string) =>
 
 /** Hash do IP (nunca o IP bruto). Sem IP, balde único da loja. */
 export function ipHashOf(ip: string | null | undefined): string {
-  return sha256(`docefluxo-loja-ip:${ip?.trim() || "desconhecido"}`);
+  return sha256(`gestconfeita-loja-ip:${ip?.trim() || "desconhecido"}`);
 }
 
 /** Mesmo hash de contato do resgate de cupom (etapa 2). */
 export function contactHashOf(normalizedWhatsapp: string): string {
-  return sha256(`docefluxo-loja-contato:${normalizedWhatsapp}`);
+  return sha256(`gestconfeita-loja-contato:${normalizedWhatsapp}`);
 }
 
 export const storeHashOf = (companyId: string) =>
-  sha256(`docefluxo-loja-loja:${companyId}`);
+  sha256(`gestconfeita-loja-loja:${companyId}`);
 
 export interface RateLimitOpts {
   now?: Date;

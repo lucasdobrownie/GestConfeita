@@ -793,7 +793,7 @@ function AnalyticsShell({ mode }: { mode: "painel" | "relatorios" }) {
       <ModuleNav active={mode === "painel" ? "dashboard" : "reports"} />
       <header className="mb-4">
         <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">
-          DOCEFLUXO · {mode === "painel" ? "PAINEL" : "RELATÓRIOS"}</p>
+          GESTCONFEITA · {mode === "painel" ? "PAINEL" : "RELATÓRIOS"}</p>
         <h1 className="text-3xl font-bold">
           {meta?.title ?? (mode === "painel"
             ? "Painel" : "Relatórios e indicadores")}</h1>

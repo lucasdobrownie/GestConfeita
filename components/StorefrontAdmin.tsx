@@ -160,7 +160,7 @@ export function StorefrontAdmin() {
       <div className="mx-auto max-w-5xl px-4 pb-24">
         <header className="py-5">
           <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">
-            DOCEFLUXO · LOJA</p>
+            GESTCONFEITA · LOJA</p>
           <h1 className="text-3xl font-bold">Loja virtual</h1>
         </header>
         <ModuleNav active="storefront" />
@@ -218,7 +218,7 @@ export function StorefrontAdmin() {
     <div className="mx-auto max-w-5xl px-4 pb-24">
       <header className="py-5">
         <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">
-          DOCEFLUXO · LOJA</p>
+          GESTCONFEITA · LOJA</p>
         <h1 className="text-3xl font-bold">Loja virtual</h1>
         <p className="text-sm opacity-70">
           Vitrine, pedidos, cupons e avaliações · seu papel:{" "}

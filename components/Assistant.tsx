@@ -520,7 +520,7 @@ export function Assistant() {
       <ModuleNav active="assistant" />
       <header className="mb-4">
         <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">
-          DOCEFLUXO · ASSISTENTE</p>
+          GESTCONFEITA · ASSISTENTE</p>
         <h1 className="text-3xl font-bold">Assistente</h1>
         <p className="mt-1 text-sm text-[#7a5c44]">
           Pergunte sobre a empresa. O histórico é privado: só você

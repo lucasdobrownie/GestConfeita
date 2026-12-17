@@ -19,7 +19,7 @@ export interface CartItem {
   note: string | null;
 }
 
-const cartKey = (slug: string) => `docefluxo-carrinho:${slug}`;
+const cartKey = (slug: string) => `gestconfeita-carrinho:${slug}`;
 export function readCart(slug: string): CartItem[] {
   try {
     const raw = localStorage.getItem(cartKey(slug));
@@ -33,7 +33,7 @@ export function writeCart(slug: string, items: CartItem[]) {
   try {
     localStorage.setItem(cartKey(slug), JSON.stringify(items));
   } catch { /* navegador sem storage: carrinho só na sessão */ }
-  window.dispatchEvent(new CustomEvent("docefluxo-carrinho"));
+  window.dispatchEvent(new CustomEvent("gestconfeita-carrinho"));
 }
 const brl = (v: number | null | undefined) =>
   v === null || v === undefined ? "—"
@@ -48,10 +48,10 @@ export function CartButton({ slug, primaryColor }: {
     const update = () => setCount(readCart(slug)
       .reduce((s, i) => s + i.quantity, 0));
     update();
-    window.addEventListener("docefluxo-carrinho", update);
+    window.addEventListener("gestconfeita-carrinho", update);
     window.addEventListener("storage", update);
     return () => {
-      window.removeEventListener("docefluxo-carrinho", update);
+      window.removeEventListener("gestconfeita-carrinho", update);
       window.removeEventListener("storage", update);
     };
   }, [slug]);

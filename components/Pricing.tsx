@@ -166,7 +166,7 @@ export default function Pricing() {
   return (
     <div className="mx-auto max-w-5xl px-4 pb-24">
       <header className="py-5">
-        <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">DOCEFLUXO · NÚCLEO OPERACIONAL</p>
+        <p className="text-sm font-semibold tracking-wide text-[#c47b3a]">GESTCONFEITA · NÚCLEO OPERACIONAL</p>
         <h1 className="text-3xl font-bold">Precificação</h1>
         <p className="text-sm opacity-70">
           Preço mínimo, preço sugerido e lucro estimado por produto — ambiente privado de

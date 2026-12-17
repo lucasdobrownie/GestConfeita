@@ -8,7 +8,7 @@ export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
 export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
   // Trava anti-vazamento: sem autenticação configurada, produção não inicia.
   if (env.NODE_ENV === "production" && env.AUTH_PROVIDER !== "supabase") {
-    throw new Error("DoceFluxo: produção sem autenticação configurada é proibida (núcleo privado de desenvolvimento).");
+    throw new Error("GestConfeita: produção sem autenticação configurada é proibida (núcleo privado de desenvolvimento).");
   }
 }
 
@@ -34,7 +34,7 @@ export class Database {
       await this.pg.exec(readFileSync(join(dir, file), "utf8"));
       await this.pg.query(`insert into public.schema_migrations(name) values ($1)`, [file]);
     }
-    if (process.env.NODE_ENV !== "production" && process.env.DOCEFLUXO_SEED_DEV !== "0") {
+    if (process.env.NODE_ENV !== "production" && process.env.GESTCONFEITA_SEED_DEV !== "0") {
       const seedPath = join(process.cwd(), "supabase", "seed-dev.sql");
       if (existsSync(seedPath)) await this.pg.exec(readFileSync(seedPath, "utf8"));
     }
@@ -102,12 +102,12 @@ export class Database {
 // Singleton em globalThis: no dev o Next pode duplicar módulos entre
 // rotas/páginas; sem isso cada cópia abriria um banco em memória
 // separado (página da loja não veria o que a API gravou).
-const globalDb = globalThis as { __docefluxoDb?: Database | null };
+const globalDb = globalThis as { __gestconfeitaDb?: Database | null };
 export function getDb(): Database {
-  if (!globalDb.__docefluxoDb) {
-    const dir = process.env.DOCEFLUXO_DB === "memory" ? undefined : (process.env.DOCEFLUXO_DB_DIR || join(process.cwd(), "data", "pglite"));
-    globalDb.__docefluxoDb = new Database(dir);
+  if (!globalDb.__gestconfeitaDb) {
+    const dir = process.env.GESTCONFEITA_DB === "memory" ? undefined : (process.env.GESTCONFEITA_DB_DIR || join(process.cwd(), "data", "pglite"));
+    globalDb.__gestconfeitaDb = new Database(dir);
   }
-  return globalDb.__docefluxoDb;
+  return globalDb.__gestconfeitaDb;
 }
-export async function __resetDbForTests() { if (globalDb.__docefluxoDb) { await globalDb.__docefluxoDb.close().catch(() => {}); globalDb.__docefluxoDb = null; } }
+export async function __resetDbForTests() { if (globalDb.__gestconfeitaDb) { await globalDb.__gestconfeitaDb.close().catch(() => {}); globalDb.__gestconfeitaDb = null; } }
