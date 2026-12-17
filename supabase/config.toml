@@ -1,0 +1,35 @@
+# GestConfeita — configuração versionada do Supabase.
+#
+# Etapa 2, subetapa 2.4: a Data API (PostgREST) fica FECHADA por
+# decisão arquitetural registrada (planejamento §2.4): a
+# aplicação acessa o banco somente pelo servidor, por conexão
+# direta como app_server (migration 042). Os schemas `public` e
+# `app` NUNCA são expostos a JWT de usuário — abrir `public`
+# exporia dados sensíveis a qualquer membro com chave anon, e
+# abrir `app` transformaria as funções internas em RPC.
+#
+# Este arquivo torna a decisão verificável no repositório; ele
+# NÃO é aplicado automaticamente ao projeto oficial (nenhum
+# comando desta rodada toca o Supabase). Antes de qualquer uso
+# real, conferir no dashboard que a Data API segue desabilitada
+# e nenhum schema está exposto — reabertura pelo dashboard sem
+# migration é o risco residual registrado, mitigado pelo
+# checklist de deploy e pelo teste de negação em ambiente do
+# provedor (pendente, declarado no relatório da 2.4).
+#
+# Se um dia houver necessidade real de Data API, o caminho é um
+# schema `api` dedicado com views/RPC curados — nunca `public`
+# nem `app` — com decisão contrária implementada e auditada.
+
+project_id = "gestconfeita"
+
+[api]
+# Data API desabilitada; nenhum schema exposto.
+enabled = false
+schemas = []
+extra_search_path = []
+max_rows = 0
+
+# Auth (2.6) e Storage (Etapa 3) não são configurados aqui:
+# nenhuma seção deles nesta rodada, para não declarar estado
+# que ainda não foi decidido nem provado.

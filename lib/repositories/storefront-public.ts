@@ -323,15 +323,15 @@ export async function getPublicProductImage(
       .test(imageId))
     throw new ApiError(404, "foto_nao_encontrada",
       "Foto não encontrada.");
-  return db.asAnon(async (tx) => {
-    const resolved = await resolveTx(tx, slug);
-    const row = (await tx.query(
+  const resolved = await db.asAnon((tx) => resolveTx(tx, slug));
+  // Função de imagem é do login mínimo (app_server, 042/F9).
+  const row = await db.asServer(async (tx) =>
+    (await tx.query(
       `select * from app.public_storefront_image($1, $2::uuid)`,
-      [resolved.canonicalSlug, imageId])).rows[0] as any;
-    if (!row)
-      throw new ApiError(404, "foto_nao_encontrada",
-        "Foto não encontrada.");
-    return { storagePath: row.storage_path as string,
-      mimeType: row.mime_type as string };
-  });
+      [resolved.canonicalSlug, imageId])).rows[0] as any);
+  if (!row)
+    throw new ApiError(404, "foto_nao_encontrada",
+      "Foto não encontrada.");
+  return { storagePath: row.storage_path as string,
+    mimeType: row.mime_type as string };
 }

@@ -158,7 +158,9 @@ export async function resolveStorefrontCompanyId(
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)
       || slug.length < 3 || slug.length > 63)
     return null;
-  return db.asAnon(async (tx) => {
+  // Resolução de slug é do login mínimo (app_server, 042/F9):
+  // anon não tem mais USAGE/EXECUTE no schema app.
+  return db.asServer(async (tx) => {
     const row = (await tx.query(
       `select app.storefront_company_id_for_slug($1) as company_id`,
       [slug])).rows[0] as any;

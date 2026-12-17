@@ -451,16 +451,19 @@ export async function getPublicStorefrontLogo(
   if (validateStorefrontSlug(slug))
     throw new ApiError(404, "logo_nao_encontrado",
       "Logo não encontrado.");
-  const row = await db.asAnon(async (tx) => {
-    // Alias resolve para o slug canônico, como na vitrine.
+  // Alias resolve para o slug canônico, como na vitrine (view
+  // pública como anon); a função de logo é do login mínimo
+  // (app_server, 042/F9).
+  const canonical = await db.asAnon(async (tx) => {
     const alias = (await tx.query(
       `select canonical_slug from public.public_storefront_aliases
        where alias_slug = $1`, [slug])).rows[0] as any;
-    const canonical = alias?.canonical_slug ?? slug;
-    return (await tx.query(
-      `select * from app.public_storefront_logo($1)`,
-      [canonical])).rows[0] as any;
+    return alias?.canonical_slug ?? slug;
   });
+  const row = await db.asServer(async (tx) =>
+    (await tx.query(
+      `select * from app.public_storefront_logo($1)`,
+      [canonical])).rows[0] as any);
   if (!row)
     throw new ApiError(404, "logo_nao_encontrado",
       "Logo não encontrado.");

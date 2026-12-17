@@ -28,13 +28,13 @@ function tempMigrations(files: Record<string, string>) {
   return dir;
 }
 
-test("migrador: carrega migrations reais 001-041 com checksum", () => {
+test("migrador: carrega migrations reais 001-042 com checksum", () => {
   const migrations = migrator.loadMigrations(
     join(process.cwd(), "supabase", "migrations"),
   );
-  assert.equal(migrations.length, 41);
+  assert.equal(migrations.length, 42);
   assert.equal(migrations[0].version, 1);
-  assert.equal(migrations[40].version, 41);
+  assert.equal(migrations[41].version, 42);
   for (const m of migrations) {
     assert.match(m.sha256, /^[0-9a-f]{64}$/);
     assert.equal(m.nonTransactional, false);
@@ -158,6 +158,15 @@ test("migrador: WARNING e NOTICE de privilégio são erro, skipping é benigno",
     ),
     "benign",
   );
+  // 042: ajuste de opções de membership do criador.
+  assert.equal(
+    migrator.classifyNotice(
+      "NOTICE",
+      'role "postgres" has already been granted membership in ' +
+        'role "app_owner" by role "postgres"',
+    ),
+    "benign",
+  );
   // NOTICE desconhecido reprova até entrar na allowlist justificada.
   assert.equal(
     migrator.classifyNotice("NOTICE", "algo novo aconteceu"),
@@ -217,8 +226,8 @@ test("inventário: trava reprova resíduo e aprova fotografia limpa", () => {
         exists: true,
         destructive: { TRUNCATE: 0 },
         crud: { select: 14, insert: 0, update: 0, delete: 0, selectBaseTables: 0 },
-        functionsApp: { execute: 3, executeTrigger: 0 },
-        schemaDb: { public_create: false, app_create: false, db_temp: false, app_usage: true, public_usage: true },
+        functionsApp: { execute: 0, executeTrigger: 0 },
+        schemaDb: { public_create: false, app_create: false, db_temp: false, app_usage: false, public_usage: true },
       },
       authenticated: {
         exists: true,
@@ -262,7 +271,7 @@ test("inventário: trava reprova resíduo e aprova fotografia limpa", () => {
   };
   const clean = inventory.evaluateGate(base);
   assert.deepEqual(clean.failures, []);
-  assert.equal(clean.warnings.length, 1); // anon USAGE app (F9)
+  assert.equal(clean.warnings.length, 0); // F9 fechado na 042
 
   // Resíduo da 2.1: MAINTAIN de authenticated + defaults abertos.
   const dirty = structuredClone(base);

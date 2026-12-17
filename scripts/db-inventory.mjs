@@ -13,16 +13,16 @@
 //   (MIGRATION_DATABASE_URL ou DATABASE_URL; nunca imprime a URL)
 // Uso pelo migrador: scripts/migrate.mjs importa collect/evaluate.
 //
-// A trava cobre invariantes que as migrations 001–041 afirmam
-// fechar. O que ela NÃO fecha sozinha (registrado, não fingido):
-//   * resíduo de escrita de `authenticated` fora da matriz
-//     (F1 da 2.1: INSERT/UPDATE/DELETE a mais por auto-expose) —
-//     sem uma matriz esperada de grants (migration 042, subetapa
-//     2.4) não há como distinguir grant legítimo de resíduo só
-//     pelo catálogo; o inventário imprime as contagens para diff
-//     e a trava pega a parte detectável (TRUNCATE/REFERENCES/
-//     TRIGGER/MAINTAIN, defaults abertos, TEMP, schema).
-//   * `anon` com USAGE no schema `app` (F9) — aviso, fecha na 2.4.
+// A trava cobre invariantes que as migrations 001–042 afirmam
+// fechar, incluindo os fechamentos da 2.4 (migration 042):
+// resíduo destrutivo do auto-expose (F1), defaults abertos de
+// qualquer criador (F2), grant direto a service_role/
+// authenticator e column ACLs (F8), anon fora do schema app
+// (F9), login mínimo (app_server/app_job) sem grant de tabela,
+// memberships perigosas e dono dos objetos em app_owner. A
+// matriz fina de INSERT/UPDATE/DELETE legítimos continua
+// conferida por contagem impressa + testes da 042, não só pelo
+// catálogo: grant legítimo e resíduo têm a mesma forma.
 
 import pg from "pg";
 import { pathToFileURL } from "node:url";
@@ -33,7 +33,11 @@ export const APP_ROLES = [
   "storefront_server",
   "service_role",
   "authenticator",
+  "app_server",
+  "app_job",
 ];
+
+const SERVER_ROLES = ["app_server", "app_job"];
 
 const DESTRUCTIVE = ["TRUNCATE", "REFERENCES", "TRIGGER"];
 
@@ -240,6 +244,17 @@ export async function collectInventory(client) {
     )
   ).map((r) => r.fn);
 
+  const objectOwners = await q(
+    `select pg_get_userbyid(c.relowner) as owner, count(*) n
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind in ('r','v','m','S')
+     group by 1 order by 1`,
+  );
+  const functionOwners = await q(
+    `select pg_get_userbyid(p.proowner) as owner, count(*) n
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'app' group by 1 order by 1`,
+  );
   const historyGrants = await q(
     `select coalesce(r.rolname,'PUBLIC') grantee, a.privilege_type
      from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -261,6 +276,8 @@ export async function collectInventory(client) {
     publicSchema,
     definerWithoutSearchPath,
     historyGrants,
+    objectOwners,
+    functionOwners,
     maintainChecked: maintain,
   };
 }
@@ -329,9 +346,15 @@ export function evaluateGate(inv) {
       );
     }
     if (anon.schemaDb.app_usage) {
-      warnings.push(
-        "anon mantém USAGE no schema app (3 funções públicas); " +
-          "fechamento mapeado para a subetapa 2.4 (F9)",
+      failures.push(
+        "anon mantém USAGE no schema app (F9: resolução pública " +
+          "é do app_server desde a migration 042)",
+      );
+    }
+    if (anon.functionsApp.execute > 0) {
+      failures.push(
+        `anon executa ${anon.functionsApp.execute} função(ões) de app ` +
+          "(F9: EXECUTE público fechado na 042)",
       );
     }
   }
@@ -350,6 +373,84 @@ export function evaluateGate(inv) {
     }
     if (eff.schemaDb.public_usage || eff.schemaDb.app_usage) {
       failures.push(`${role} tem USAGE em schema da aplicação`);
+    }
+  }
+
+  for (const role of SERVER_ROLES) {
+    const eff = inv.effective[role];
+    if (!eff?.exists) continue;
+    const total =
+      eff.crud.select + eff.crud.insert + eff.crud.update + eff.crud.delete;
+    if (total > 0) {
+      failures.push(
+        `${role} tem grant direto de tabela em public (CRUD em ` +
+          `${total} contagem(ns)); login mínimo só assume papel ` +
+          "de ator por SET LOCAL ROLE (042)",
+      );
+    }
+  }
+
+  // Memberships perigosas: nenhum JWT assume loja/servidor/dono;
+  // login mínimo não é membro de papel privilegiado nem herda.
+  for (const m of inv.memberships ?? []) {
+    if (
+      m.member === "authenticator" &&
+      ["storefront_server", "app_server", "app_job", "app_owner"].includes(
+        m.role_granted,
+      )
+    ) {
+      failures.push(
+        `authenticator é membro de ${m.role_granted} ` +
+          "(JWT assumiria papel interno)",
+      );
+    }
+    if (
+      SERVER_ROLES.includes(m.member) &&
+      ["app_owner", "service_role", "postgres", "supabase_admin",
+       "authenticator"].includes(m.role_granted)
+    ) {
+      failures.push(
+        `${m.member} é membro de ${m.role_granted} ` +
+          "(login mínimo privilegiado)",
+      );
+    }
+    if (SERVER_ROLES.includes(m.member) && m.inherit_option) {
+      failures.push(
+        `${m.member} herda ${m.role_granted} (INHERIT): fora da ` +
+          "transação assumida teria o privilégio do ator (042)",
+      );
+    }
+    if (
+      m.role_granted === "app_owner" &&
+      ["anon", "authenticated", "storefront_server",
+       "service_role"].includes(m.member)
+    ) {
+      failures.push(`${m.member} é membro de app_owner (dono)`);
+    }
+  }
+
+  // Dono dos objetos: com app_owner existindo (042 aplicada),
+  // relação de public e função de app fora dele é objeto novo
+  // sem o template da 2.4 (ou resíduo de dono fragmentado).
+  const appOwnerExists = (inv.roles ?? []).some(
+    (r) => r.rolname === "app_owner",
+  );
+  if (appOwnerExists) {
+    for (const o of inv.objectOwners ?? []) {
+      if (o.owner !== "app_owner") {
+        failures.push(
+          `${o.n} relação(ões) de public com dono ${o.owner} ` +
+            "(esperado app_owner desde a 042)",
+        );
+      }
+    }
+    for (const o of inv.functionOwners ?? []) {
+      if (o.owner !== "app_owner") {
+        failures.push(
+          `${o.n} função(ões) de app com dono ${o.owner} ` +
+            "(esperado app_owner desde a 042)",
+        );
+      }
     }
   }
 
@@ -389,6 +490,8 @@ export function evaluateGate(inv) {
     );
   }
 
+  // app_owner lê o histórico só para a função de head definer
+  // (042); qualquer outro papel da aplicação/servidor, não.
   const historyOpen = inv.historyGrants.filter(
     (g) => g.grantee === "PUBLIC" || APP_ROLES.includes(g.grantee),
   );

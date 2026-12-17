@@ -199,6 +199,11 @@ export function planMigrations(migrations, appliedRows) {
 const BENIGN_NOTICE = [
   /does not exist, skipping$/,
   /already exists, skipping$/,
+  // 042: ajustar opções (INHERIT/SET) de membership que o
+  // criador já tinha emite este NOTICE; o estado final é
+  // conferido pela trava de inventário (memberships), então
+  // ele não esconde privilégio de pé.
+  /has already been granted membership in role/,
 ];
 const PRIVILEGE_NOTICE =
   /não aplicados|não aplicado|sem privilégio|permission denied|insufficient privilege|no privileges|default privileges/i;

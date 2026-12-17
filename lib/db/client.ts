@@ -18,8 +18,8 @@ export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
  *    Preview/Production. NÃO aplica migration nem seed (quem
  *    migra é scripts/migrate.mjs, subetapa 2.2) e NÃO é servido
  *    por `getDb()` ainda: produção/preview continuam recusando
- *    até os gates das subetapas seguintes (2.4 papel mínimo
- *    versionado, 2.5 identidade por claims, 2.6 Auth). O
+ *    até os gates das subetapas seguintes (2.5 identidade por
+ *    claims, 2.6 Auth; o papel mínimo versionado é a 2.4). O
  *    adaptador existe e é provado em PostgreSQL descartável;
  *    liberar o caminho é decisão posterior, não efeito colateral
  *    desta subetapa.
@@ -94,7 +94,7 @@ export interface PgDbConfig {
  * qualquer transação (A16). Atualizar a cada migration nova
  * que a aplicação passar a depender.
  */
-export const EXPECTED_MIGRATION_HEAD = 41;
+export const EXPECTED_MIGRATION_HEAD = 42;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {
@@ -132,7 +132,7 @@ export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConf
     throw new Error(
       `GestConfeita: DATABASE_URL com usuário privilegiado/ausente ` +
       `(${role || "(vazio)"}) — a aplicação conecta como papel mínimo ` +
-      "(subetapa 2.4), nunca postgres/service_role.",
+      "(migration 042), nunca postgres/service_role.",
     );
   }
   const host = parsed.hostname;
@@ -171,10 +171,10 @@ export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConf
 }
 
 const GATES_PENDING =
-  "adaptador PostgreSQL real existe (subetapa 2.3), mas " +
-  "preview/production continuam recusando até os gates das " +
-  "subetapas seguintes (2.4 papel mínimo versionado, 2.5 " +
-  "identidade por claims, 2.6 Auth). Sem fallback para PGlite.";
+  "adaptador PostgreSQL real (2.3) e papel mínimo versionado " +
+  "(2.4) existem, mas preview/production continuam recusando " +
+  "até os gates das subetapas seguintes (2.5 identidade por " +
+  "claims, 2.6 Auth). Sem fallback para PGlite.";
 
 /**
  * Trava de ambiente: chamada no construtor do PGlite, em toda
@@ -255,6 +255,13 @@ export interface Db {
   asUser<T>(userId: string | null, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
   queryAs<T = Record<string, unknown>>(userId: string, sql: string, params?: unknown[]): Promise<QueryResult<T>>;
   asAnon<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
+  /**
+   * Transação do login mínimo do servidor (app_server, migration
+   * 042): sem grant de tabela, só EXECUTE nas funções fechadas de
+   * resolução pública (slug/imagem/logo) e head. É o caminho que
+   * substitui o EXECUTE que anon tinha no schema app (F9).
+   */
+  asServer<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
   queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
   asStorefrontServer<T>(companyId: string, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
   waitReady(): Promise<void>;
@@ -358,6 +365,11 @@ export class PgliteDatabase implements Db {
   }
   async queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
     return this.asAnon((tx) => tx.query<T>(sql, params));
+  }
+  async asServer<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.transact(
+      { userId: "", actorKind: "", companyId: "", role: "app_server" }, fn, false,
+    );
   }
   async asStorefrontServer<T>(companyId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
     return this.transact(
@@ -477,12 +489,13 @@ export class PgDatabase implements Db {
               "privileged_login",
               "GestConfeita: papel de login privilegiado " +
               "(superusuário/BYPASSRLS) recusado — a aplicação " +
-              "conecta como papel mínimo (subetapa 2.4).",
+              "conecta como papel mínimo app_server (migration 042).",
             );
           }
+          // Head pela função definer da 042: o login mínimo não
+          // tem grant de leitura no histórico (achado da 2.3).
           const head = await client.query(
-            `select coalesce(max(version), 0)::int as head
-               from gestconfeita.schema_migrations`,
+            `select app.migration_head() as head`,
           ).catch(() => null);
           const current = head?.rows[0]?.head ?? 0;
           if (current < this.config.expectedMigrationHead) {
@@ -569,6 +582,14 @@ export class PgDatabase implements Db {
   }
   async queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
     return this.asAnon((tx) => tx.query<T>(sql, params));
+  }
+  async asServer<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    // No adaptador real o login já é app_server; SET LOCAL ROLE
+    // app_server mantém o mesmo contexto dos dois adaptadores e
+    // garante que a transação não herda papel de ator anterior.
+    return this.transact(
+      { userId: "", actorKind: "", companyId: "", role: "app_server" }, fn, false, opts,
+    );
   }
   async asStorefrontServer<T>(companyId: string, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
     return this.transact(
