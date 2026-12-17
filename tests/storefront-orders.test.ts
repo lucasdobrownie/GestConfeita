@@ -37,9 +37,9 @@ import {
 // compartilhamento (plano §3.4/§3.5). Relógio fixo; prazo do
 // sinal de 60 minutos a partir do checkout.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
-process.env.DOCEFLUXO_STORAGE_DIR =
-  mkdtempSync(join(tmpdir(), "docefluxo-loja-pix-"));
+process.env.GESTCONFEITA_SEED_DEV = "0";
+process.env.GESTCONFEITA_STORAGE_DIR =
+  mkdtempSync(join(tmpdir(), "gestconfeita-loja-pix-"));
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ownerA = "a1111111-1111-4111-8111-111111111111";

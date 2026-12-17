@@ -43,9 +43,9 @@ import { completeProductionForSalesOrder }
 // pagar na retirada confirmam na criação para entregar pelo
 // fluxo real de transições.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
-process.env.DOCEFLUXO_STORAGE_DIR =
-  mkdtempSync(join(tmpdir(), "docefluxo-loja-etapa4-"));
+process.env.GESTCONFEITA_SEED_DEV = "0";
+process.env.GESTCONFEITA_STORAGE_DIR =
+  mkdtempSync(join(tmpdir(), "gestconfeita-loja-etapa4-"));
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ownerA = "a1111111-1111-4111-8111-111111111111";
