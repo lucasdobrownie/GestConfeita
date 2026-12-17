@@ -65,7 +65,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
 });
 after(async () => { await db.close(); });
 
@@ -547,8 +553,9 @@ test("fornecedores completos: documento, contatos, itens e exclusão em uso", as
       { name: "Beto Entrega", phone: "8133330000", isPrimary: false },
     ],
   });
-  assert.equal(supplier.document, "11222333000181");
-  assert.equal(supplier.document_formatted, "11.222.333/0001-81");
+  // Matriz: member cadastra; documento volta mascarado.
+  assert.equal(supplier.document, "**.***.***/0001-**");
+  assert.equal(supplier.document_formatted, "**.***.***/0001-**");
   assert.equal(supplier.address_state, "PE");
   assert.equal(supplier.address_zip, "50010000");
   assert.equal(supplier.contacts.length, 2);
@@ -578,6 +585,7 @@ test("fornecedores completos: documento, contatos, itens e exclusão em uso", as
     purchasePrice: 35, isPreferred: true,
   });
   const detail = await getSupplier(db, ownerCtx, supplier.id);
+  assert.equal(detail.document, "11222333000181");
   assert.equal(detail.items[0].is_preferred, false);
   const itemDetail = await itemView(itemId);
   assert.equal(itemDetail.item.preferredSupplierName, "Outra Distribuidora");

@@ -252,7 +252,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
   const salesSettings = (timezone: string) => ({
     timezone, quoteValidityDays: 7, depositRequiredPct: 50,
     depositMinAmount: 0, defaultDeliveryFee: 0,
@@ -404,7 +410,7 @@ test("exemplo §3.8 no relatório: caixa × competência centavo a centavo",
     assert.equal(january.forecast.overduePayableCents, 30000);
 
     const { csv, fileName } = await getFinanceReportCsv(
-      db, viewer, parseOrThrow(financeReportQuerySchema,
+      db, member, parseOrThrow(financeReportQuerySchema,
         { month: "2027-01" }), { now: JAN10 });
     assert.equal(fileName, "financeiro-2027-01.csv");
     assert.ok(csv.includes("Lucro do período;;232,00"));
@@ -496,7 +502,7 @@ test("fechamento congela, trava, correção no aberto, reabertura owner",
       }), { now: FEB10 }), "periodo_fechado");
 
     // Relatório de janeiro é a versão congelada.
-    const frozen = await report("2027-01", viewer, FEB10);
+    const frozen = await report("2027-01", member, FEB10);
     assert.equal(frozen.frozen, true);
     assert.equal(frozen.competence.lucroCents, 23200);
     assert.equal(frozen.cash.closingBalanceCents, 48200);
@@ -542,7 +548,7 @@ test("fechamento congela, trava, correção no aberto, reabertura owner",
     const live = await report("2027-01", owner, FEB10);
     assert.equal(live.frozen, false);
     assert.equal(live.closing.status, "reaberto");
-    const list = await listFinancePeriodClosings(db, viewer);
+    const list = await listFinancePeriodClosings(db, member);
     assert.equal(list.items[0].month, "2027-01");
   });
 
@@ -663,9 +669,9 @@ test("RLS duas empresas, papéis e trava no fuso da empresa",
        from public.legacy_staging_financial_entries
        where company_id=$1`, [A]);
     assert.equal(Number((visible.rows[0] as any).total), 0);
-    // Viewer lê relatório, não fecha nem corrige.
-    assert.equal((await report("2027-03", viewer, MAR10)).role,
-      "viewer");
+    // Matriz: viewer não lê relatório financeiro nem corrige.
+    await rejects(report("2027-03", viewer, MAR10),
+      "financeiro_restrito");
     await rejects(correctFinanceSettlement(db, viewer,
       parseOrThrow(financeCorrectionSchema, {
         settlementId: rentSettlementId, reason: "tentativa viewer",

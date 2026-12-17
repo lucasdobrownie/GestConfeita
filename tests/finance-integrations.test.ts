@@ -346,7 +346,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
   const salesSettings = {
     timezone: "America/Recife", quoteValidityDays: 7,
     depositRequiredPct: 50, depositMinAmount: 0,
@@ -689,8 +695,9 @@ test("fluxo com desconto/entrega, conta padrão, cartão sem taxa e proteções"
     await rejects(runFinanceBackfill(db, member,
       { idempotencyKey: key("backfill-member") }, { now: T0 }),
     "requer_administrador");
-    assert.equal((await getFinanceIntegrationsStatus(db, viewer))
-      .role, "viewer");
+    // Matriz: status financeiro é restrito; viewer não lê.
+    await rejects(getFinanceIntegrationsStatus(db, viewer),
+      "financeiro_restrito");
 
     await markDefault(caixaId, "Caixa", "caixa");
     await pay(order.id, { kind: "parcial", amount: 50 });
@@ -1048,7 +1055,7 @@ test("backfill conferido repetido não duplica e expõe pendências",
     assert.equal(again.created.postings, 0);
     assert.equal(again.created.events, 1);
     assert.ok(again.checks.every((c: any) => c.ok));
-    const status = await getFinanceIntegrationsStatus(db, viewer);
+    const status = await getFinanceIntegrationsStatus(db, member);
     assert.ok(status.lastBackfill?.report);
     assert.ok(status.lastBackfill.report.checks.every(
       (c: any) => c.ok));

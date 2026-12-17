@@ -91,7 +91,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
 });
 after(async () => { await db.close(); });
 
@@ -436,9 +442,16 @@ test("relatórios e CSV: posição, vencimento, movimentações, divergências, 
   assert.equal(row.qtyOnHand, 1500);
   assert.equal(row.qtyAvailable, 1000); // vencido fora do disponível
   assert.equal(row.expiredQty, 500);
-  assert.equal(row.totalValue, 45);
+  // Matriz: viewer sem valor/custo; member liberado vê.
+  assert.equal(row.totalValue, undefined);
+  assert.equal(row.costDivergencePct, undefined);
+  const memberPosition = await stockReport(db, memberCtx,
+    { kind: "posicao" });
+  const memberRow: any = memberPosition.rows.find(
+    (r: any) => r.stockItemId === item.itemId);
+  assert.equal(memberRow.totalValue, 45);
   // médio 0,03 × reposição 0,06 = -50%
-  assert.equal(Math.round(row.costDivergencePct), -50);
+  assert.equal(Math.round(memberRow.costDivergencePct), -50);
 
   const below = await stockReport(db, viewerCtx,
     { kind: "abaixo_minimo" });
@@ -462,7 +475,10 @@ test("relatórios e CSV: posição, vencimento, movimentações, divergências, 
   assert.equal(trace.rows.length, 1);
   assert.equal(trace.rows[0].lotId, lotId);
 
-  const divergenceCost = await stockReport(db, viewerCtx,
+  await assert.rejects(stockReport(db, viewerCtx,
+    { kind: "divergencia_custo" }),
+    (e: any) => e.code === "custos_restritos");
+  const divergenceCost = await stockReport(db, memberCtx,
     { kind: "divergencia_custo" });
   assert.ok(divergenceCost.rows.some(
     (r: any) => r.stockItemId === item.itemId));

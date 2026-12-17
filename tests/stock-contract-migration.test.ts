@@ -79,7 +79,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
 });
 after(async () => { await db.close(); });
 

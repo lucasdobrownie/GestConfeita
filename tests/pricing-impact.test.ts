@@ -193,11 +193,17 @@ test("aplicar e snapshot antigo imutável/reconstruível após mudança de ingre
   assert.equal(simAfter.fullCostFormatted, "25.00");
 
   // Relatório marca desatualizado enquanto a revisão está pendente.
-  const report = await pricingReport(db, viewerCtx, {
+  const report = await pricingReport(db, ctx, {
     q: "Brownie impacto", page: 1, pageSize: 10, sort: "nome",
     order: "asc", includeInactive: "false", format: "json",
   });
   assert.ok(report.items[0].states.includes("desatualizado"));
+  // Matriz: estado derivado de custo não vaza para viewer.
+  const viewerReport = await pricingReport(db, viewerCtx, {
+    q: "Brownie impacto", page: 1, pageSize: 10, sort: "nome",
+    order: "asc", includeInactive: "false", format: "json",
+  });
+  assert.equal(viewerReport.items[0].states, undefined);
   await resolveAllPending();
 });
 

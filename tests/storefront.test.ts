@@ -456,17 +456,18 @@ test("papéis: member mascarado, viewer resumo, escrita só admin",
     assert.equal(memberView.settings!.pix.configured, true);
     assert.equal(memberView.settings!.pix.key, null);
     assert.equal(memberView.settings!.pix.masked, "••••9876");
-    assert.equal(memberView.settings!.maxPayOnDeliveryAmount, null);
+    // Matriz: teto financeiro omitido sem liberação (não null).
+    assert.equal(memberView.settings!.maxPayOnDeliveryAmount, undefined);
     assert.ok(memberView.products[0].variants[0].price !== null);
     const viewerView = await getStorefrontAdmin(db, viewer);
     assert.equal(viewerView.settings!.pix.configured, false);
     assert.equal(viewerView.settings!.pix.key, null);
-    assert.equal(viewerView.settings!.whatsapp, null);
-    assert.equal(viewerView.settings!.maxPayOnDeliveryAmount, null);
-    assert.equal(viewerView.zones[0].deliveryFee, null);
+    assert.equal(viewerView.settings!.whatsapp, undefined);
+    assert.equal(viewerView.settings!.maxPayOnDeliveryAmount, undefined);
+    assert.equal(viewerView.zones[0].deliveryFee, undefined);
     const viewerBolo = viewerView.products
       .find((p: any) => p.id === ids.p1);
-    assert.equal(viewerBolo!.variants[0].price, null);
+    assert.equal(viewerBolo!.variants[0].price, undefined);
     assert.equal(JSON.stringify(viewerView).includes(PIX_KEY),
       false);
     assert.equal(JSON.stringify(memberView).includes(PIX_KEY),

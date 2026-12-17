@@ -156,11 +156,16 @@ test("fluxo: rascunho -> emitir -> aprovar converte o mesmo registro", async () 
      where id='${variantId}';
      update public.customers set name='Maria Mudou'
      where id='${customerId}';`);
-  const frozen = await getSalesOrder(db, viewer, draft.id, { now: T0 });
+  const frozen = await getSalesOrder(db, member, draft.id, { now: T0 });
   assert.equal(frozen.totalAmount, 250.5);
   assert.equal(frozen.customerName, "Maria Teste");
   assert.equal(frozen.items.find(
     (i: any) => i.itemKind === "catalogo").unitPrice, 100);
+  // Matriz: viewer resumido, sem valores nem nome.
+  const frozenViewer = await getSalesOrder(db, viewer, draft.id,
+    { now: T0 });
+  assert.equal(frozenViewer.totalAmount, undefined);
+  assert.equal(frozenViewer.customerName, undefined);
 
   const approved = await transitionSalesOrder(db, member, draft.id,
     transition({ action: "aprovar", approvalChannel: "whatsapp",

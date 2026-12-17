@@ -108,7 +108,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
   await saveSalesSettings(db, owner, {
     timezone: "America/Recife", quoteValidityDays: 7,
     depositRequiredPct: 50, depositMinAmount: 0, defaultDeliveryFee: 0,
@@ -415,8 +421,10 @@ test("comprovante e referência privados: conteúdo, dono, leitura e exclusão",
   const seenByB = await db.queryAs(ownerB,
     `select id from public.sales_attachments where id=$1`, [proof.id]);
   assert.equal(seenByB.rows.length, 0);
-  // Leitura privada devolve os bytes para membro da empresa.
-  const file = await getSalesAttachmentFile(db, viewer, proof.id);
+  // Matriz: viewer não baixa anexo; member liberado baixa.
+  await rejects(getSalesAttachmentFile(db, viewer, proof.id),
+    "anexo_financeiro_restrito");
+  const file = await getSalesAttachmentFile(db, member, proof.id);
   assert.equal(file.mimeType, "application/pdf");
   assert.ok(file.bytes.length > 0);
   // Excluir comprovante é owner/admin; referência, quem enviou pode.
@@ -578,9 +586,9 @@ test("RLS e papéis: pagamentos/anexos/mensagens isolados por empresa", async ()
        values ($1,$2,'sinal',10,'pix','chave-rls-123','hash',$3)`,
       [A, order.id, ownerB]);
   }), /row-level security|vinculo_invalido/i);
-  // Viewer lê saldo, não registra pagamento.
+  // Viewer resumido sem valores, não registra pagamento.
   const seen = await getSalesOrder(db, viewer, order.id, { now: T0 });
-  assert.equal(seen.paidAmount, 50);
+  assert.equal(seen.paidAmount, undefined);
   await rejects(registerSalesPayment(db, viewer, order.id,
     pay({ amount: 10 }), null, { now: T0 }), "somente_leitura");
   // Filtros de saldo/sinal na lista.

@@ -88,7 +88,12 @@ before(async () => {
     insert into public.company_members(company_id,user_id,role) values
       ('${companyB}','${ownerB}','owner')
     on conflict do nothing;
-  `);
+      insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${DEV_COMPANY}', true, true)
+    on conflict (company_id) do update set
+      member_commercial=true, member_financial=true;
+`);
 });
 after(async () => {
   const { __resetDbForTests } = await import("../lib/db/client");
@@ -269,7 +274,7 @@ test("preço manual exige motivo e owner/admin; grava snapshot/histórico/audito
   assert.equal(manual.newPrice, 99.9);
   assert.equal(manual.snapshot.reason, "manual");
   const history = await pricing.listVariantPriceHistory(
-    db, viewerCtx, SEED_VARIANT, { page: 1, pageSize: 20 });
+    db, memberCtx, SEED_VARIANT, { page: 1, pageSize: 20 });
   assert.equal(history.items[0].source, "manual");
   assert.equal(history.items[0].reason, "Preço de lançamento");
   const auditRows = await db.adminQuery(

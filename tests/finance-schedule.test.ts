@@ -143,7 +143,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
   await saveSalesSettings(db, owner, {
     timezone: "America/Recife", quoteValidityDays: 7,
     depositRequiredPct: 50, depositMinAmount: 0,
@@ -235,7 +241,7 @@ test("parcelamento manual fecha em centavos e cancela a origem", async () => {
     description: "Parcela 1 do forno",
     allocations: [{ entryId: parcel1.id, amount: 33.33 }],
   });
-  const group = await getInstallmentGroup(db, viewer, manualGroupId);
+  const group = await getInstallmentGroup(db, member, manualGroupId);
   assert.equal(group.openCents, 6667);
   assert.equal(group.parcels[0].status, "baixado");
 });
@@ -257,7 +263,7 @@ test("renegociação cancela abertas, gera novas e mantém histórico", async ()
   // Grupo antigo não renegocia de novo.
   await rejects(renegotiateInstallmentGroup(db, owner, manualGroupId,
     installments({ count: 2 }), opts), "grupo_nao_ativo");
-  const groups = await listInstallmentGroups(db, viewer);
+  const groups = await listInstallmentGroups(db, member);
   assert.ok(groups.items.length >= 2);
 });
 
@@ -609,7 +615,7 @@ test("pausar/encerrar regra não apaga títulos nem gera novos", async () => {
       frequency: "mensal", dayOfMonth: 20, startsOn: "2026-12-20",
       status: "ativa",
     }), energyRuleId, opts), "transicao_invalida");
-  const rules = await listRecurringRules(db, viewer);
+  const rules = await listRecurringRules(db, member);
   assert.ok(rules.items.some((r: any) => r.id === rentRuleId));
 });
 
@@ -747,7 +753,7 @@ test("conciliação sugere, confirma, desfaz e mostra órfãs", async () => {
     parseOrThrow(financeReconcileMatchSchema, {
       statementLineId: rentLine.id, settlementId: rentSettlementId,
     }));
-  state = await getReconciliation(db, viewer, { accountId: bancoId });
+  state = await getReconciliation(db, member, { accountId: bancoId });
   assert.equal(state.totals.linesMatched, 2);
 });
 

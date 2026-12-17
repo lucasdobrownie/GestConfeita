@@ -77,7 +77,13 @@ before(async () => {
       ('${A}','${ownerA}','owner'),('${A}','${adminA}','admin'),
       ('${A}','${memberA}','member'),('${A}','${viewerA}','viewer'),
       ('${B}','${ownerB}','owner');
-  `);
+      -- Matriz (Etapa 1): member destes testes é operador com
+    -- liberação comercial/financeira expressa; sem liberação a
+    -- leitura sensível é coberta em security-matrix.test.ts.
+    insert into public.analytics_settings(company_id,
+      member_commercial, member_financial)
+      values ('${A}', true, true);
+`);
 });
 after(async () => { await db.close(); });
 
@@ -206,7 +212,10 @@ test("baixa parcial atualiza título e saldo; retry não duplica", async () => {
   assert.equal(entry.status, "parcial");
   assert.equal(entry.allocatedCents, 40000);
   assert.equal(entry.openCents, 60000);
-  const overview = await getFinanceOverview(db, viewer, opts);
+  // Matriz: caixa é financeiro; viewer não lê visão geral.
+  await rejects(getFinanceOverview(db, viewer, opts),
+    "financeiro_restrito");
+  const overview = await getFinanceOverview(db, member, opts);
   assert.equal(overview.totals.balanceCents, 50000);
 
   const replay = await createFinanceSettlement(db, member, input, opts);
