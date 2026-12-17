@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, notificationReadSchema, parseOrThrow,
@@ -15,6 +15,6 @@ export async function POST(
     const data = parseOrThrow(notificationReadSchema,
       await body(req).catch(() => ({})));
     return json(await markNotificationRead(
-      getDb(), devContext(), id, data.read));
+      getDb(), await requireCompanyContext(req), id, data.read));
   } catch (e) { return handleError(e); }
 }

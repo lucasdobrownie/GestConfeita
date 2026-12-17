@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json, paging } from "@/lib/api-helpers";
 import {
   inventoryCountCreateSchema, parseOrThrow,
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const p = paging(req);
-    return json(await listInventoryCounts(getDb(), devContext(), {
+    return json(await listInventoryCounts(getDb(), await requireCompanyContext(req), {
       page: p.page, pageSize: p.pageSize,
       status: p.params.get("status") ?? undefined,
     }));
@@ -23,6 +23,6 @@ export async function POST(req: Request) {
   try {
     const data = parseOrThrow(inventoryCountCreateSchema, await body(req));
     return json(
-      await createInventoryCount(getDb(), devContext(), data), 201);
+      await createInventoryCount(getDb(), await requireCompanyContext(req), data), 201);
   } catch (e) { return handleError(e); }
 }

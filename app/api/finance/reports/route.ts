@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import {
   financeReportQuerySchema, parseOrThrow,
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
     });
     if (u.searchParams.get("format") === "csv") {
       const { csv, fileName } = await getFinanceReportCsv(
-        getDb(), devContext(), query);
+        getDb(), await requireCompanyContext(req), query);
       return new Response(csv, {
         headers: {
           "content-type": "text/csv; charset=utf-8",
@@ -31,6 +31,6 @@ export async function GET(req: Request) {
         },
       });
     }
-    return json(await getFinanceReport(getDb(), devContext(), query));
+    return json(await getFinanceReport(getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }

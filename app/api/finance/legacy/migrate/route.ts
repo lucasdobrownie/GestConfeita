@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   financeLegacyMigrateSchema, parseOrThrow,
@@ -16,6 +16,6 @@ export async function POST(req: Request) {
     const data = parseOrThrow(financeLegacyMigrateSchema,
       raw ? JSON.parse(raw) : {});
     return json(await migrateLegacyFinance(
-      getDb(), devContext(), data));
+      getDb(), await requireCompanyContext(req), data));
   } catch (e) { return handleError(e); }
 }

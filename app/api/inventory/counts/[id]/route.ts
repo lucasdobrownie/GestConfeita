@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { getInventoryCount } from "@/lib/repositories/inventory";
 export const dynamic = "force-dynamic";
@@ -8,6 +8,6 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    return json(await getInventoryCount(getDb(), devContext(), id));
+    return json(await getInventoryCount(getDb(), await requireCompanyContext(_req), id));
   } catch (e) { return handleError(e); }
 }

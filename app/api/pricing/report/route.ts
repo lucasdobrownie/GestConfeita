@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, pricingReportQuerySchema } from "@/lib/validation";
 import { pricingReport, pricingReportCsvExport } from "@/lib/repositories/pricing";
@@ -10,7 +10,7 @@ export async function GET(req: Request) {
     const query = parseOrThrow(pricingReportQuerySchema,
       Object.fromEntries(url.searchParams.entries()));
     if (query.format === "csv") {
-      const csv = await pricingReportCsvExport(getDb(), devContext(), query);
+      const csv = await pricingReportCsvExport(getDb(), await requireCompanyContext(req), query);
       return new Response(csv, {
         headers: {
           "content-type": "text/csv; charset=utf-8",
@@ -18,6 +18,6 @@ export async function GET(req: Request) {
         },
       });
     }
-    return json(await pricingReport(getDb(), devContext(), query));
+    return json(await pricingReport(getDb(), await requireCompanyContext(req), query));
   } catch (e) { return handleError(e); }
 }

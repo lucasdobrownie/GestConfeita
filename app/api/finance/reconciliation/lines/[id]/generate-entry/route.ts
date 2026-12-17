@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, financeStatementLineEntrySchema, parseOrThrow,
@@ -17,7 +17,7 @@ export async function POST(
     const data = parseOrThrow(
       financeStatementLineEntrySchema, await body(req));
     const result = await generateEntryFromStatementLine(
-      getDb(), devContext(), id, data);
+      getDb(), await requireCompanyContext(req), id, data);
     return json(result, result.replayed ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

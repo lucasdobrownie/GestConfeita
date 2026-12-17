@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json, paging } from "@/lib/api-helpers";
 import { listNotifications } from "@/lib/repositories/sales-notifications";
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const p = paging(req);
-    return json(await listNotifications(getDb(), devContext(), {
+    return json(await listNotifications(getDb(), await requireCompanyContext(req), {
       unreadOnly: p.params.get("unread") === "1",
       page: p.page, pageSize: p.pageSize,
     }));

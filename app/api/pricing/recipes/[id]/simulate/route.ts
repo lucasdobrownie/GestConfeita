@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, simulatePricingSchema } from "@/lib/validation";
 import { simulateRecipePricing } from "@/lib/repositories/pricing";
@@ -10,7 +10,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const raw = await req.json().catch(() => ({}));
     const { versionId, ...rest } = (raw ?? {}) as Record<string, unknown>;
     const data = parseOrThrow(simulatePricingSchema, rest);
-    return json(await simulateRecipePricing(getDb(), devContext(), id, {
+    return json(await simulateRecipePricing(getDb(), await requireCompanyContext(req), id, {
       ...data, versionId: typeof versionId === "string" ? versionId : undefined,
     }));
   } catch (e) { return handleError(e); }

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, postInventoryCountSchema } from "@/lib/validation";
 import { postInventoryCount } from "@/lib/repositories/inventory";
@@ -13,7 +13,7 @@ export async function POST(
     const { id } = await params;
     const data = parseOrThrow(postInventoryCountSchema, await body(req));
     const result: any = await postInventoryCount(
-      getDb(), devContext(), id, data);
+      getDb(), await requireCompanyContext(req), id, data);
     return json(result, result?.deduplicated ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

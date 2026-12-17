@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db/client";
+import { assertSameOrigin } from "@/lib/auth/csrf";
 import { clientIp, handleError, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import { uploadStorefrontProof }
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request,
   { params }: { params: Promise<{ slug: string; token: string }> }) {
   try {
+    assertSameOrigin(req);
     const { slug, token } = await params;
     const form = await req.formData();
     const file = form.get("file");

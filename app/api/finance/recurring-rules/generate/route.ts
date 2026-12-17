@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { financeRecurringGenerateSchema, parseOrThrow }
   from "@/lib/validation";
@@ -12,6 +12,6 @@ export async function POST(req: Request) {
     const data = parseOrThrow(
       financeRecurringGenerateSchema, await body(req));
     return json(await generateRecurringEntries(
-      getDb(), devContext(), data));
+      getDb(), await requireCompanyContext(req), data));
   } catch (e) { return handleError(e); }
 }

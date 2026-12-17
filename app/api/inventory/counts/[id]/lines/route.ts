@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { inventoryCountLinesSchema, parseOrThrow } from "@/lib/validation";
 import { updateInventoryCountLines } from "@/lib/repositories/inventory";
@@ -12,6 +12,6 @@ export async function PATCH(
     const { id } = await params;
     const data = parseOrThrow(inventoryCountLinesSchema, await body(req));
     return json(await updateInventoryCountLines(
-      getDb(), devContext(), id, data));
+      getDb(), await requireCompanyContext(req), id, data));
   } catch (e) { return handleError(e); }
 }

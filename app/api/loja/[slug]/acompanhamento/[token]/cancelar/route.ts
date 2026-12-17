@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db/client";
+import { assertSameOrigin } from "@/lib/auth/csrf";
 import { bodyWithLimit, clientIp, handleError, json }
   from "@/lib/api-helpers";
 import { cancelStorefrontOrderByCustomer }
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request,
   { params }: { params: Promise<{ slug: string; token: string }> }) {
   try {
+    assertSameOrigin(req);
     const { slug, token } = await params;
     const res = json(await cancelStorefrontOrderByCustomer(
       getDb(), slug, token, await bodyWithLimit(req),

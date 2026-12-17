@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json, paging } from "@/lib/api-helpers";
 import { getReconciliation }
   from "@/lib/repositories/finance-schedule";
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const p = paging(req);
-    return json(await getReconciliation(getDb(), devContext(), {
+    return json(await getReconciliation(getDb(), await requireCompanyContext(req), {
       accountId: p.params.get("accountId") ?? undefined,
     }));
   } catch (e) { return handleError(e); }
