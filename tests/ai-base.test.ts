@@ -657,10 +657,14 @@ test("trava anti-produção cobre a rota de IA", async () => {
     const devEnv = {
       NODE_ENV: "development",
     } as NodeJS.ProcessEnv;
+    // Frente 1: produção falha já na trava do banco (PGlite só
+    // dev/testes, AUTH_PROVIDER não libera), antes da trava
+    // específica do assistente — bloqueio mais estrito, mesmo
+    // resultado: assistente nunca opera em produção.
     assert.throws(() => assertAssistantEnvironmentAllowed(prodEnv),
-      /assistente_proibido_em_producao/);
+      /PGlite é exclusivo/);
     assert.throws(() => assertEnvironmentAllowed(prodNoAuth),
-      /produção sem autenticação/);
+      /PGlite é exclusivo/);
     assert.doesNotThrow(
       () => assertAssistantEnvironmentAllowed(devEnv));
     const route = await import(

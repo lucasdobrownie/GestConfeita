@@ -1,38 +1,132 @@
 # Concorrência em PostgreSQL real (pendência bloqueante)
 
-PGlite é **uma conexão só** e não prova concorrência entre
-conexões. Este roteiro é a prova exigida antes de produção e
-**ainda não foi executado** no ambiente de desenvolvimento
-(sem binários `postgres`/`psql`/`initdb`, sem Docker/Podman —
-verificado em 17/12/2026).
+O banco embutido de desenvolvimento/testes é **uma conexão só** e
+não prova concorrência entre conexões. Este roteiro é a prova
+exigida antes de produção: duas sessões `psql` reais por cenário,
+contra um PostgreSQL real **descartável e vazio**.
 
-## Como rodar (banco descartável)
+**Estado honesto:** o roteiro está automatizado no `run.sh`, mas
+**ainda não foi executado** em PostgreSQL real. Na última
+verificação registrada neste ambiente (2026-12-17) não havia
+`psql`, `postgres`, Docker/Podman nem `shellcheck` no PATH.
+Nenhum cenário abaixo tem resultado comprovado até alguém rodar
+o roteiro num alvo descartável e guardar a saída com exit 0.
 
-Requer PostgreSQL real descartável e `psql` no PATH. O nome do
-banco precisa conter `test` ou `disposable` (trava do script).
+## Tabela de estado por cenário
+
+| # | Cenário | Tipo | Estado de execução | Resultado comprovado |
+|---|---|---|---|---|
+| 1 | Expiração × liberação da mesma reserva vencida | Automatizado (`run.sh`) | Ainda não executado em PostgreSQL real | Nenhum |
+| 2 | Trava de checkout/capacidade da loja (`app.storefront_checkout_lock`) | Automatizado (`run.sh`), só a trava | Ainda não executado em PostgreSQL real | Nenhum |
+| 3 | Último owner (dois owners se rebaixando ao mesmo tempo) | Automatizado (`run.sh`) | Ainda não executado em PostgreSQL real | Nenhum |
+| 4 | Pagamentos concorrentes na mesma encomenda | Automatizado (`run.sh`) | Ainda não executado em PostgreSQL real | Nenhum |
+| 5 | Checkout completo: contagem de janela/capacidade do repositório após a trava, sem overbooking | Manual / pendente (não automatizado aqui) | Ainda não executado | Nenhum |
+
+O cenário 2 prova que a trava advisory serializa duas sessões da
+loja na mesma janela/dia. Ele **não** prova sozinho que o fluxo
+completo de checkout não faz overbooking: quem conta janela e
+capacidade depois de tomar a trava é o repositório, e esse fluxo
+de ponta a ponta (item 5) continua pendente de prova própria.
+Da mesma forma, os cenários 1, 3 e 4 provam as funções/triggers
+do banco sob concorrência real; não substituem teste do fluxo
+completo da aplicação.
+
+## Como rodar (banco descartável e vazio)
+
+Pré-requisitos:
+
+- PostgreSQL real descartável, **novo e vazio a cada execução**
+  (o roteiro recusa banco que já tenha empresas; não reaproveita
+  nem limpa banco com dados e **nunca apaga banco** — descartar o
+  banco depois é decisão manual de quem opera, fora do roteiro).
+- `psql` no PATH.
+- Conexão administrativa desse banco descartável como usuário
+  `postgres` (ou superusuário dele): o bootstrap interno das
+  migrations exige isso, além de aplicar as migrations e assumir
+  os papéis da aplicação (`SET LOCAL ROLE authenticated` /
+  `storefront_server`). O roteiro faz esse pré-voo e falha
+  explicitamente se não der.
+- Nome do banco contendo `test` ou `disposable` como token
+  (ex.: `gestconfeita_test_concurrency`).
 
 ```bash
 createdb gestconfeita_test_concurrency
+GESTCONFEITA_PG_DISPOSABLE=1 \
 DATABASE_URL=postgres://postgres@localhost/gestconfeita_test_concurrency \
   bash scripts/pg-real-concurrency/run.sh
-dropdb gestconfeita_test_concurrency
 ```
 
-O script aplica `supabase/migrations/*.sql` em ordem, semeia
-dados rotulados de teste e roda, com **duas sessões `psql`
-paralelas** por cenário:
+Travas de alvo (todas verificadas antes de conectar; qualquer
+recusa sai com código 2 e sem executar nada no banco):
 
-1. **Expiração × liberação** da mesma reserva vencida
-   (seed completo da aplicação, instruções no fim do script):
-   exatamente uma transição vence; saldo reservado volta uma vez.
-2. **Checkout/capacidade**: duas sessões da loja tomam
-   `app.storefront_checkout_lock` da mesma janela/dia; a
-   segunda espera a primeira commitar (serialização), sem
-   deadlock.
-3. **Último owner**: dois owners tentam rebaixar um ao outro
-   ao mesmo tempo; ao final resta pelo menos um owner.
-4. **Pagamentos concorrentes** na mesma encomenda (idem):
-   soma dos sinais nunca passa do total; excedente recusado.
+- Sem `DATABASE_URL` ou sem `GESTCONFEITA_PG_DISPOSABLE=1`:
+  recusado. A confirmação explícita é sempre exigida.
+- Nome do banco sem `test`/`disposable`: recusado.
+- Nome ou host sugerindo produção (`prod`/`production`/
+  `producao`): recusado sempre.
+- Host que não é local (parece remoto): recusado sem a segunda
+  confirmação `GESTCONFEITA_PG_ALLOW_REMOTE=1`, além das demais.
+  Mesmo com ela, o alvo precisa ser descartável e vazio.
+- `DATABASE_URL` fora do formato `postgres://host/banco`:
+  recusada, porque o alvo não dá para validar com segurança.
+- A `DATABASE_URL` nunca é impressa (pode conter senha).
 
-Saída esperada: `OK` por cenário e código de saída 0. Qualquer
-divergência é bloqueio de produção, não ajuste de teste.
+## O que o roteiro faz
+
+1. Valida o alvo (acima) e a presença do `psql`.
+2. Recusa banco não vazio; aplica as migrations de
+   `supabase/migrations/*.sql` em ordem, verificando o código de
+   saída de cada arquivo; confere papéis e funções de
+   concorrência e faz o pré-voo de `SET LOCAL ROLE`.
+3. Aplica o seed rotulado descartável, **só com SQL** (sem
+   depender dos repositórios): empresa principal com dois owners
+   e um membro, ingrediente/local/item/lote com saldo de 100 em
+   mãos e 10 reservados, reserva ativa vencida de 10, cliente e
+   encomenda confirmada de R$ 100 sem pagamentos; mais uma
+   empresa separada, com os mesmos dois owners, para o cenário
+   de governança não contaminar os demais. As pré-condições são
+   conferidas no banco antes dos pares.
+4. Roda os quatro cenários, cada um com duas sessões `psql`
+   concorrentes. A sessão A opera primeiro e segura a transação
+   aberta (`pg_sleep`); a sessão B entra 1 segundo depois e
+   bloqueia na trava. Assim o vencedor é determinístico — e se a
+   sincronização inverter numa máquina lenta, o roteiro **falha
+   explicitamente** em vez de declarar sucesso; repita num banco
+   descartável novo.
+
+### Contexto de ator em cada sessão
+
+Os GUCs são setados **dentro da transação e antes de assumir o
+papel**, igual ao servidor, e cada sessão confere o próprio
+contexto no banco (`CONTEXTO_OK`) antes de operar:
+
+| Ator | GUCs (antes do papel) | Papel assumido |
+|---|---|---|
+| Membro | `app.actor_kind='membro'`, `app.user_id=<uuid>`, `app.company_id=''` | `authenticated` |
+| Loja | `app.actor_kind='loja'`, `app.company_id=<uuid>`, `app.user_id=''` (vazio) | `storefront_server` |
+
+Cenários 1, 3 e 4 usam contexto de membro; o cenário 2 usa
+contexto de loja nas duas sessões.
+
+### Resultado esperado de cada par (exit codes verificados)
+
+O código de saída de **toda** sessão é verificado e as saídas
+(stdout/stderr) são impressas. Falha inesperada aborta o roteiro
+na hora, com código diferente de zero e sem `OK`. Quando a falha
+de uma sessão é o resultado esperado, o roteiro exige exit
+diferente de zero **e** o erro específico no stderr daquela
+sessão — a falha não é mascarada nem tratada como sucesso.
+
+| # | Sessão A (vence) | Sessão B | Estado final conferido no banco |
+|---|---|---|---|
+| 1 | Membro expira a reserva vencida (`expired: 1`), exit 0 | Owner tenta liberar a mesma reserva: exit ≠ 0 com `reserva_nao_ativa` | Status `expirada`; reservado do item e do lote 10 → 0 (uma vez só); em mãos segue 100; 1 transição auditada |
+| 2 | Loja toma a trava da janela/dia e segura, exit 0 | Loja toma a mesma trava (outra chave de idempotência): exit 0, só após A soltar | Timestamps do relógio do banco provam que B esperou e adquiriu após A soltar; sem deadlock |
+| 3 | Owner 1 se rebaixa a admin, exit 0 | Owner 2 tenta se rebaixar: exit ≠ 0 com `ultimo_proprietario` | Exatamente 1 owner restante (owner 2); owner 1 vira admin; 1 mudança de papel auditada |
+| 4 | Owner lança sinal de R$ 70 (total R$ 100), exit 0 | Membro lança outros R$ 70: exit ≠ 0 com `pagamento_maior_que_saldo` | 1 pagamento; soma dos sinais R$ 70 ≤ total R$ 100; pagamento de B ausente |
+
+`OK` de cenário só é impresso **depois** dessas conferências no
+banco. O resumo final com exit 0 só sai se os quatro cenários
+passarem assim. Qualquer divergência é bloqueio de produção,
+não ajuste de teste — e mesmo com exit 0, isto prova estes
+cenários neste alvo descartável; não é, sozinho, liberação de
+produção (o item 5 da tabela e os demais gates continuam).

@@ -6,11 +6,41 @@ import { applyMatrix } from "@/lib/repositories/permissions";
 export const DEV_COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
 
+/**
+ * Trava de ambiente do banco (Frente 1 — bloqueio de banco
+ * incorreto em produção).
+ *
+ * O único adaptador existente nesta etapa é o PGlite, banco
+ * EXCLUSIVO de desenvolvimento e testes. Ainda NÃO existe
+ * adaptador PostgreSQL real (é a Etapa 2); portanto qualquer
+ * ambiente fora de desenvolvimento/teste — em especial
+ * NODE_ENV=production — falha explicitamente aqui, antes de
+ * qualquer instanciação. AUTH_PROVIDER=supabase e/ou
+ * DATABASE_URL presentes NÃO são prova de conexão com banco
+ * real e NÃO liberam produção: sem adaptador, não há fallback
+ * silencioso para o PGlite nem banco de desenvolvimento
+ * rodando em produção. Quando o adaptador real existir, esta
+ * trava é o ponto único a rever (com prova de conexão, não
+ * só variável de ambiente).
+ *
+ * A trava fica na instanciação (construtor de Database e
+ * getDb) e na inicialização do servidor (instrumentation),
+ * nunca no import do módulo: `next build` roda com
+ * NODE_ENV=production, mas nenhuma rota/página que consulta
+ * o banco é pré-renderizada (todas `force-dynamic`), então o
+ * build não instancia Database/getDb e continua passando,
+ * enquanto o runtime em produção recusa iniciar/usar o banco.
+ */
 export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
-  // Trava anti-vazamento: sem autenticação configurada, produção não inicia.
-  if (env.NODE_ENV === "production" && env.AUTH_PROVIDER !== "supabase") {
-    throw new Error("GestConfeita: produção sem autenticação configurada é proibida (núcleo privado de desenvolvimento).");
-  }
+  const nodeEnv = env.NODE_ENV;
+  if (nodeEnv === undefined || nodeEnv === "development" || nodeEnv === "test") return;
+  throw new Error(
+    `GestConfeita: NODE_ENV=${nodeEnv} proibido nesta etapa — ` +
+    "o PGlite é exclusivo de desenvolvimento/testes e ainda não existe " +
+    "adaptador PostgreSQL real (Etapa 2). AUTH_PROVIDER=supabase ou " +
+    "DATABASE_URL, sozinhos, não são prova de conexão nem liberam " +
+    "produção; sem fallback para o banco de desenvolvimento.",
+  );
 }
 
 export type QueryResult<T = Record<string, unknown>> = { rows: T[] };
@@ -41,6 +71,9 @@ export class Database {
   readonly pg: PGlite;
   private ready: Promise<void>;
   constructor(dataDir?: string) {
+    // Trava ANTES de criar diretório/instanciar o PGlite:
+    // em produção nada é criado nem aberto (ver
+    // assertEnvironmentAllowed).
     assertEnvironmentAllowed();
     if (dataDir) mkdirSync(dataDir, { recursive: true });
     this.pg = dataDir ? new PGlite(dataDir) : new PGlite();
@@ -151,6 +184,10 @@ export class Database {
 // separado (página da loja não veria o que a API gravou).
 const globalDb = globalThis as { __gestconfeitaDb?: Database | null };
 export function getDb(): Database {
+  // Trava em toda chamada, antes até de devolver o singleton:
+  // um banco de desenvolvimento já aberto nunca é servido se o
+  // ambiente passar a ser produção.
+  assertEnvironmentAllowed();
   if (!globalDb.__gestconfeitaDb) {
     const dir = process.env.GESTCONFEITA_DB === "memory" ? undefined : (process.env.GESTCONFEITA_DB_DIR || join(process.cwd(), "data", "pglite"));
     globalDb.__gestconfeitaDb = new Database(dir);

@@ -46,8 +46,10 @@ test("validação de foto por conteúdo real", () => {
   assert.throws(() => validateImage(new Uint8Array([1, 2, 3]), "image/png"), (e: any) => e.code === "foto_tipo_invalido");
   assert.throws(() => validateImage(new Uint8Array(5 * 1024 * 1024 + 1), "image/png"), (e: any) => e.code === "foto_tamanho_invalido");
 });
-test("trava anti-produção sem autenticação", () => {
-  assert.throws(() => assertEnvironmentAllowed({ NODE_ENV: "production" } as NodeJS.ProcessEnv), /produção sem autenticação/);
-  assert.doesNotThrow(() => assertEnvironmentAllowed({ NODE_ENV: "production", AUTH_PROVIDER: "supabase" } as NodeJS.ProcessEnv));
+test("trava anti-produção: PGlite só em dev/testes, sem adaptador real", () => {
+  assert.throws(() => assertEnvironmentAllowed({ NODE_ENV: "production" } as NodeJS.ProcessEnv), /PGlite é exclusivo/);
+  // AUTH_PROVIDER=supabase não é prova de conexão: produção
+  // continua proibida até o adaptador PostgreSQL real (Etapa 2).
+  assert.throws(() => assertEnvironmentAllowed({ NODE_ENV: "production", AUTH_PROVIDER: "supabase" } as NodeJS.ProcessEnv), /PGlite é exclusivo/);
   assert.doesNotThrow(() => assertEnvironmentAllowed({ NODE_ENV: "development" } as NodeJS.ProcessEnv));
 });
