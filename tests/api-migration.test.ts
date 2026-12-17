@@ -17,7 +17,7 @@ before(async () => {
 });
 after(async () => { const { __resetDbForTests } = await import("../lib/db/client"); await __resetDbForTests(); });
 
-const req = (url: string, body?: unknown) => new Request(url, { method: body ? "POST" : "GET", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+const req = (url: string, body?: unknown) => new Request(url, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", origin: new URL(url).origin }, body: body ? JSON.stringify(body) : undefined });
 
 test("API valida entrada e cria categoria/produto com busca e paginação", async () => {
   const bad = await POSTcat(req("http://local/api/categories", { scope: "errado", name: "" }));
@@ -42,12 +42,12 @@ test("API valida entrada e cria categoria/produto com busca e paginação", asyn
   // Foto inválida recusada; PNG válido aceito
   const badForm = new FormData();
   badForm.append("file", new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" }));
-  const badImg = await POSTimg(new Request("http://local/api", { method: "POST", body: badForm }), { params: Promise.resolve({ id: prod.id }) });
+  const badImg = await POSTimg(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" }, body: badForm }), { params: Promise.resolve({ id: prod.id }) });
   assert.equal(badImg.status, 400);
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   const okForm = new FormData();
   okForm.append("file", new File([png], "bolo.png", { type: "image/png" }));
-  const okImg = await POSTimg(new Request("http://local/api", { method: "POST", body: okForm }), { params: Promise.resolve({ id: prod.id }) });
+  const okImg = await POSTimg(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" }, body: okForm }), { params: Promise.resolve({ id: prod.id }) });
   assert.equal(okImg.status, 201);
   const img = await okImg.json();
   assert.ok(img.storage_path.startsWith("11111111-1111-4111-8111-111111111111/produtos/"));

@@ -672,7 +672,7 @@ test("trava anti-produção cobre a rota de IA", async () => {
     const previous = process.env.NODE_ENV;
     (process.env as any).NODE_ENV = "production";
     try {
-      const response = await route.GET();
+      const response = await route.GET(new Request("http://localhost/api/assistente/configuracoes"));
       assert.equal(response.status, 500);
       const body = await response.json();
       assert.equal(body.error, "erro_interno");

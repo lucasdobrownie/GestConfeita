@@ -715,7 +715,7 @@ export async function getFinanceReport(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, (tx) =>
+    return await db.asUser(ctx.identity ?? ctx.userId, (tx) =>
       reportTx(tx, ctx, query, nowOf(opts), opts?.readOnly));
   } catch (e) { mapFinanceDbError(e); }
 }
@@ -857,7 +857,7 @@ export async function listFinancePeriodClosings(
   db: Database, ctx: Ctx,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: fechamento/saldos só com liberação
       const timezone = await companyTimezoneTx(tx, ctx);
@@ -883,7 +883,7 @@ export async function closeFinancePeriod(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const now = nowOf(opts);
@@ -973,7 +973,7 @@ export async function reopenFinancePeriod(
   input: FinanceReopenPeriodInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       if (role !== "owner") {
         throw new ApiError(403, "requer_proprietario",
@@ -1023,7 +1023,7 @@ export async function correctFinanceSettlement(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const now = nowOf(opts);

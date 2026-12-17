@@ -775,7 +775,7 @@ export async function recipeDetailTx(tx: Tx, ctx: Ctx, id: string) {
 
 export async function getRecipe(db: Database, ctx: Ctx, id: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
       return recipeDetailTx(tx, ctx, id);
     });
@@ -787,7 +787,7 @@ export async function listRecipes(
   o: { q: string; page: number; pageSize: number; status?: string; purpose?: string; productId?: string },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
       const params: unknown[] = [ctx.companyId, `%${o.q ?? ""}%`];
       let where = `r.company_id=$1 and r.deleted_at is null and r.name ilike $2`;
@@ -943,7 +943,7 @@ export async function saveVariantLinkTx(
 
 export async function saveVariantLink(db: Database, ctx: Ctx, recipeId: string, data: VariantLinkInput) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, recipeId);
       const link = await saveVariantLinkTx(tx, ctx, recipeId, data);
@@ -956,7 +956,7 @@ export async function saveVariantLink(db: Database, ctx: Ctx, recipeId: string, 
 
 export async function deleteVariantLink(db: Database, ctx: Ctx, recipeId: string, linkId: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       // Desvincular é edição da ficha: quem escreve pode (migração 008).
       requireWrite(await roleOf(tx, ctx));
       const link = (await tx.query(
@@ -1059,7 +1059,7 @@ export async function createSnapshot(
   db: Database, ctx: Ctx, id: string, o: { versionId?: string } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, id);
       const snapshot = await createSnapshotTx(tx, ctx, id, { versionId: o.versionId, reason: "manual" });
@@ -1072,7 +1072,7 @@ export async function createSnapshot(
 
 export async function listSnapshots(db: Database, ctx: Ctx, id: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
       requireCosts(tx); // matriz: custo da ficha só com liberação
       await recipeRow(tx, ctx, id);
@@ -1209,7 +1209,7 @@ export async function saveRecipeTx(
 
 export async function saveRecipe(db: Database, ctx: Ctx, data: RecipeInput, id?: string) {
   try {
-    return await db.asUser(ctx.userId, (tx) => saveRecipeTx(tx, ctx, data, id));
+    return await db.asUser(ctx.identity ?? ctx.userId, (tx) => saveRecipeTx(tx, ctx, data, id));
   } catch (e) { return mapDbError(e); }
 }
 
@@ -1218,7 +1218,7 @@ export async function publishRecipe(
   o: { versionId?: string; confirmPackagingDuplicate?: boolean } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, id);
       const versions = await versionsOf(tx, ctx, id);
@@ -1298,7 +1298,7 @@ export async function publishRecipe(
 
 export async function deleteRecipe(db: Database, ctx: Ctx, id: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, id);
       const asComponent = Number((await tx.query(
@@ -1335,7 +1335,7 @@ export async function previewRecipeCost(
   db: Database, ctx: Ctx, data: RecipeInput & { recipeId?: string; id?: string },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
       requireCosts(tx); // matriz: custo da ficha só com liberação
       const resolved = await resolvePayload(tx, ctx, data, data.recipeId ?? data.id);
@@ -1350,7 +1350,7 @@ export async function addRecipeImage(
   img: { storagePath: string; altText?: string; mimeType: string; sizeBytes: number },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, recipeId);
       const count = Number((await tx.query(

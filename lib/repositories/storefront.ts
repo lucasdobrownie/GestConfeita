@@ -82,7 +82,7 @@ async function adminTx<T>(
   fn: (tx: Tx, role: string) => Promise<T>,
 ): Promise<T> {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       return fn(tx, role);
@@ -573,7 +573,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
 
 export async function getStorefrontAdmin(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       return loadAdminTx(tx, ctx, role);
     });

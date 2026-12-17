@@ -79,7 +79,7 @@ export async function listStorefrontCoupons(
   db: Database, ctx: Ctx,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       if (role === "viewer") {
         const summary = (await tx.query(
@@ -130,7 +130,7 @@ export async function saveStorefrontCoupon(
 ) {
   const input = parseOrThrow(storefrontCouponSchema, rawInput);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const code = normalizeCouponCode(input.code);
@@ -232,7 +232,7 @@ export async function deleteStorefrontCoupon(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const row = (await tx.query(

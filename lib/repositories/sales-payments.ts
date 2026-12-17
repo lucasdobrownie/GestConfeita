@@ -103,7 +103,7 @@ export async function registerSalesPayment(
   const now = nowOf(opts);
   let savedPath: string | null = null;
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const proofSha = proof ? sha256Hex(proof.bytes) : null;
@@ -452,7 +452,7 @@ export async function registerSalesPayment(
 export async function listSalesPayments(
   db: Database, ctx: Ctx, orderId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     await requireOrderTx(tx, ctx, orderId);
     const rows = (await tx.query(
@@ -484,7 +484,7 @@ export async function addSalesAttachment(
   const now = nowOf(opts);
   let savedPath: string | null = null;
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const mime = validateAttachment(input.bytes, input.declaredType);
@@ -614,7 +614,7 @@ export async function deleteSalesAttachment(
   reason?: string | null,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const row = (await tx.query(
@@ -692,7 +692,7 @@ export async function deleteSalesAttachment(
 export async function getSalesAttachmentFile(
   db: Database, ctx: Ctx, attachmentId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const row = (await tx.query(
       `select * from public.sales_attachments
@@ -729,7 +729,7 @@ export async function getSalesAttachmentFile(
 export async function listCustomerAttachments(
   db: Database, ctx: Ctx, customerId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const rows = (await tx.query(
       `select * from public.sales_attachments
@@ -895,7 +895,7 @@ export async function prepareOrderMessage(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       await expireQuotesTx(tx, ctx, now, orderId);
@@ -912,7 +912,7 @@ export async function prepareCustomerMessage(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       return prepareMessageTx(tx, ctx, role, input,
@@ -929,7 +929,7 @@ export async function updateMessageState(
   db: Database, ctx: Ctx, messageId: string, state: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const row = (await tx.query(

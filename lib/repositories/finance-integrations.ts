@@ -2258,7 +2258,7 @@ export async function receiptFinanceSummaryTx(
 export async function getFinanceIntegrationsStatus(
   db: Database, ctx: Ctx,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     requireFinancial(tx); // matriz: status financeiro só com liberação
     await ensureCategoriesTx(tx, ctx);
@@ -2391,7 +2391,7 @@ export async function runFinanceBackfill(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       await tx.query(

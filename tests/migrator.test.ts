@@ -28,13 +28,13 @@ function tempMigrations(files: Record<string, string>) {
   return dir;
 }
 
-test("migrador: carrega migrations reais 001-043 com checksum", () => {
+test("migrador: carrega migrations reais 001-044 com checksum", () => {
   const migrations = migrator.loadMigrations(
     join(process.cwd(), "supabase", "migrations"),
   );
-  assert.equal(migrations.length, 43);
+  assert.equal(migrations.length, 44);
   assert.equal(migrations[0].version, 1);
-  assert.equal(migrations[42].version, 43);
+  assert.equal(migrations[43].version, 44);
   for (const m of migrations) {
     assert.match(m.sha256, /^[0-9a-f]{64}$/);
     assert.equal(m.nonTransactional, false);
@@ -232,7 +232,7 @@ test("inventário: trava reprova resíduo e aprova fotografia limpa", () => {
       authenticated: {
         exists: true,
         destructive: { TRUNCATE: 0, MAINTAIN: 0 },
-        crud: { select: 127, insert: 101, update: 98, delete: 70, selectBaseTables: 100 },
+        crud: { select: 128, insert: 102, update: 99, delete: 71, selectBaseTables: 101 },
         functionsApp: { execute: 51, executeTrigger: 0 },
         schemaDb: { public_create: false, app_create: false, db_temp: false, app_usage: true, public_usage: true },
       },

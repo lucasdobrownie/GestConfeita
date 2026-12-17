@@ -13,7 +13,7 @@
 //   (MIGRATION_DATABASE_URL ou DATABASE_URL; nunca imprime a URL)
 // Uso pelo migrador: scripts/migrate.mjs importa collect/evaluate.
 //
-// A trava cobre invariantes que as migrations 001–043 afirmam
+// A trava cobre invariantes que as migrations 001–044 afirmam
 // fechar, incluindo os fechamentos da 2.4 (migration 042):
 // resíduo destrutivo do auto-expose (F1), defaults abertos de
 // qualquer criador (F2), grant direto a service_role/
@@ -278,7 +278,9 @@ export async function collectInventory(client) {
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        cross join pg_roles r
       where n.nspname = 'app'
-        and p.proname in ('create_company','ensure_profile')
+        and p.proname in ('create_company','ensure_profile',
+                          'accept_company_invite',
+                          'list_company_members')
         and r.rolname in ('anon','storefront_server',
                           'app_server','app_job')
         and has_function_privilege(r.rolname, p.oid, 'EXECUTE')`,

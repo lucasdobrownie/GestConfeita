@@ -12,8 +12,9 @@ import {
 // Etapa 2, subetapa 2.3 — adaptador PostgreSQL atrás da trava.
 // Regras puras de modo/configuração fail-closed (sem banco):
 // preview/production nunca caem para PGlite; configuração
-// inválida reprova com erro específico; configuração válida
-// ainda recusa pelos gates das subetapas seguintes.
+// inválida reprova com erro específico. Desde a 2.6,
+// configuração válida de banco + Auth real libera o caminho
+// (sem conectar aqui); sem Auth, recusa sem fallback.
 
 const env = (v: Record<string, string | undefined>) =>
   v as unknown as NodeJS.ProcessEnv;
@@ -105,11 +106,19 @@ test("variável de desenvolvimento em production é recusada, não ignorada", ()
   }
 });
 
-test("configuração válida em production ainda recusa pelos gates pendentes", () => {
+test("production com banco válido mas sem Auth real recusa, sem fallback", () => {
   assert.throws(
     () => assertEnvironmentAllowed(env(VALID_REMOTE)),
-    /gate da subetapa seguinte \(2\.6 Auth real\)\. Sem fallback para PGlite/,
+    /NEXT_PUBLIC_SUPABASE_URL.*Auth real é obrigatório.*sem fallback/,
   );
+});
+
+test("production com banco + Auth configurados passa na trava (2.6)", () => {
+  assert.doesNotThrow(() => assertEnvironmentAllowed(env({
+    ...VALID_REMOTE,
+    NEXT_PUBLIC_SUPABASE_URL: "https://exemplo.supabase.co",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "chave-publica-de-teste",
+  })));
 });
 
 test("modo development sem NODE_ENV explícito continua recusando o PGlite", () => {
@@ -121,7 +130,7 @@ test("modo development sem NODE_ENV explícito continua recusando o PGlite", () 
     assertEnvironmentAllowed(env({ GESTCONFEITA_ENV: "test", NODE_ENV: "test" })));
 });
 
-test("getDb em preview recusa sem servir PGlite nem singleton dev", async () => {
+test("getDb em preview sem Auth recusa sem servir PGlite nem singleton dev", async () => {
   const keys = ["GESTCONFEITA_ENV", "NODE_ENV", "DATABASE_URL", "GESTCONFEITA_DB"];
   const saved = new Map(keys.map((k) => [k, process.env[k]]));
   try {
@@ -129,7 +138,7 @@ test("getDb em preview recusa sem servir PGlite nem singleton dev", async () => 
     process.env.GESTCONFEITA_ENV = "preview";
     (process.env as Record<string,string>).NODE_ENV = "production";
     process.env.DATABASE_URL = VALID_REMOTE.DATABASE_URL;
-    assert.throws(() => getDb(), /gate da subetapa seguinte/);
+    assert.throws(() => getDb(), /Auth real é obrigatório/);
   } finally {
     for (const [k, v] of saved) {
       if (v === undefined) delete process.env[k];

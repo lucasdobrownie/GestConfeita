@@ -11,7 +11,7 @@ let chocolateId: string, leiteId: string, recipeId: string;
 
 const req = (url: string, body?: unknown) => new Request(url, {
   method: body === undefined ? "GET" : "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", origin: new URL(url).origin },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 const payload = (o: Record<string, unknown> = {}) => ({
@@ -108,7 +108,7 @@ test("validações 400: markup>500, qty negativa, XOR ingrediente+componente, re
 });
 
 test("publicar via rota gera snapshot; snapshot manual e vínculo com variação", async () => {
-  const res = await POSTpublish(new Request("http://local/api", { method: "POST" }),
+  const res = await POSTpublish(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" } }),
     { params: Promise.resolve({ id: recipeId }) });
   assert.equal(res.status, 200);
   const published = await res.json();
@@ -120,7 +120,7 @@ test("publicar via rota gera snapshot; snapshot manual e vínculo com variação
   assert.equal(snapshots.items[0].reason, "publicacao");
   assert.equal(snapshots.items[0].totalCost, 29.75);
 
-  const manual = await POSTsnapshot(new Request("http://local/api", { method: "POST" }),
+  const manual = await POSTsnapshot(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" } }),
     { params: Promise.resolve({ id: recipeId }) });
   assert.equal(manual.status, 201);
   assert.equal((await manual.json()).reason, "manual");
@@ -138,7 +138,7 @@ test("publicar via rota gera snapshot; snapshot manual e vínculo com variação
   assert.equal(linkRes.status, 201);
   const link = await linkRes.json();
   assert.equal(link.productName, "Brownie API");
-  const del = await DELETElink(new Request("http://local/api", { method: "DELETE" }),
+  const del = await DELETElink(new Request("http://local/api", { method: "DELETE", headers: { origin: "http://local" } }),
     { params: Promise.resolve({ id: recipeId, linkId: link.id }) });
   assert.equal(del.status, 200);
 });
@@ -146,14 +146,14 @@ test("publicar via rota gera snapshot; snapshot manual e vínculo com variação
 test("foto da ficha: inválida recusada, PNG válido aceito e servido", async () => {
   const badForm = new FormData();
   badForm.append("file", new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" }));
-  const bad = await POSTimage(new Request("http://local/api", { method: "POST", body: badForm }),
+  const bad = await POSTimage(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" }, body: badForm }),
     { params: Promise.resolve({ id: recipeId }) });
   assert.equal(bad.status, 400);
 
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   const okForm = new FormData();
   okForm.append("file", new File([png], "ficha.png", { type: "image/png" }));
-  const ok = await POSTimage(new Request("http://local/api", { method: "POST", body: okForm }),
+  const ok = await POSTimage(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" }, body: okForm }),
     { params: Promise.resolve({ id: recipeId }) });
   assert.equal(ok.status, 201);
   const img = await ok.json();

@@ -234,7 +234,7 @@ export async function listInventoryCounts(
   db: Database, ctx: Ctx,
   o: { page: number; pageSize: number; status?: string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const isAdmin = role === "owner" || role === "admin";
     const params: unknown[] = [ctx.companyId];
@@ -264,7 +264,7 @@ export async function getInventoryCount(
   db: Database, ctx: Ctx, countId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const detail = await countDetailTx(tx, ctx, countId, role);
       if (!detail) throw new ApiError(404, "nao_encontrado");
@@ -282,7 +282,7 @@ export async function createInventoryCount(
   db: Database, ctx: Ctx, data: any,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const location = data.locationId
@@ -407,7 +407,7 @@ export async function updateInventoryCountLines(
   db: Database, ctx: Ctx, countId: string, data: any,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const count = await loadCountTx(tx, ctx, countId);
@@ -457,7 +457,7 @@ export async function transitionInventoryCount(
   db: Database, ctx: Ctx, countId: string, data: any,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const count = await loadCountTx(tx, ctx, countId);
@@ -574,7 +574,7 @@ export async function postInventoryCount(
 ): Promise<any> {
   let blocked: { lineIds: string[] } | null = null;
   try {
-    const result = await db.asUser(ctx.userId, async (tx) => {
+    const result = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       await tx.query(

@@ -279,7 +279,7 @@ export async function listNotifications(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       if (role !== "viewer") {
         await expireQuotesTx(tx, ctx, now);
@@ -329,7 +329,7 @@ export async function markNotificationRead(
   db: Database, ctx: Ctx, id: string, read = true,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const row = (await tx.query(
@@ -351,7 +351,7 @@ export async function markAllNotificationsRead(
   db: Database, ctx: Ctx,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const rows = (await tx.query(
@@ -376,7 +376,7 @@ export async function getSalesAgenda(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       // Somente leitura (IA): não expira orçamento nem
       // sincroniza notificação ao consultar as filas.

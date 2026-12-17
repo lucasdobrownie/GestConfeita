@@ -544,7 +544,7 @@ export async function listProductionIncidents(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const timezone = await companyTimezoneTx(tx, ctx);
       const params: unknown[] = [ctx.companyId];
@@ -610,7 +610,7 @@ export async function createProductionIncident(
     extraMaterials: input.extraMaterials ?? null,
   });
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const timezone = await companyTimezoneTx(tx, ctx);
@@ -970,7 +970,7 @@ export async function resolveProductionIncident(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const before = await incidentRowTx(tx, ctx, incidentId);
@@ -1588,7 +1588,7 @@ export async function dispositionProductionOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const timezone = await companyTimezoneTx(tx, ctx);
@@ -1813,7 +1813,7 @@ export async function syncProductionNotifications(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const result = await syncProductionNotificationsTx(
@@ -1836,7 +1836,7 @@ export async function getProductionReports(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const timezone = await companyTimezoneTx(tx, ctx);
       const settings = await productionSettingsTx(tx, ctx);

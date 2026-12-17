@@ -355,7 +355,7 @@ test("rotas: schema estrito, teto e trava do contexto", async () => {
   const req = (body?: unknown, method = "POST") =>
     new Request("http://local/api/assistente/rascunhos", {
       method,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", origin: "http://local" },
       body: body === undefined
         ? undefined : JSON.stringify(body),
     });

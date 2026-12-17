@@ -248,7 +248,7 @@ const REVIEW_SELECT = `
 export async function listStorefrontReviews(
   db: Database, ctx: Ctx,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     // Contagens pela função que confere associação: viewer não
     // lê a tabela, mas vê o resumo sem texto/nome/motivo.
@@ -316,7 +316,7 @@ export async function moderateStorefrontReview(
   if (target !== "aprovada" && !input.reason)
     throw new ApiError(400, "motivo_obrigatorio",
       "Recusar ou ocultar avaliação exige o motivo interno.");
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     requireWrite(role);
     const row = await loadReviewTx(tx, ctx, reviewId);
@@ -357,7 +357,7 @@ export async function replyStorefrontReview(
 ) {
   const input = parseOrThrow(storefrontReviewReplySchema, rawInput);
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     requireWrite(role);
     const row = await loadReviewTx(tx, ctx, reviewId);
@@ -395,7 +395,7 @@ export async function uploadStorefrontLogo(
   const mime = validateImage(file.bytes, file.declaredType);
   let savedPath: string | null = null;
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const settings = (await tx.query(
@@ -431,7 +431,7 @@ export async function uploadStorefrontLogo(
 export async function removeStorefrontLogo(
   db: Database, ctx: Ctx,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     requireAdmin(role);
     await tx.query(

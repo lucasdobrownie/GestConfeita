@@ -162,7 +162,7 @@ test("042: matriz re-concedida sem resíduo destrutivo (F1)", async () => {
   const expected: Record<string, [number, number, number, number]> = {
     // SELECT, INSERT, UPDATE, DELETE — estado limpo 001–041.
     anon: [14, 0, 0, 0],
-    authenticated: [127, 101, 98, 70],
+    authenticated: [128, 102, 99, 71],
     storefront_server: [70, 27, 26, 1],
   };
   for (const [role, want] of Object.entries(expected)) {

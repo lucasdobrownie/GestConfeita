@@ -833,12 +833,12 @@ export async function listStorefrontOrderQueue(
   // anti-abuso roda como servidor da loja, mas só depois de
   // conferir que o usuário interno é membro desta empresa
   // (companyId do contexto do servidor, nunca do navegador).
-  await db.asUser(ctx.userId, async (tx) => {
+  await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
   });
   await cleanupStorefrontAbuse(db,
     { now, companyId: ctx.companyId });
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const counts = (await tx.query(
       `select payment_state, count(*)::int as n
@@ -888,7 +888,7 @@ export async function expireStorefrontOrders(
   db: Database, ctx: Ctx, opts?: StorefrontOrdersOpts,
 ) {
   const now = nowOf(opts);
-  const result = await db.asUser(ctx.userId, async (tx) => {
+  const result = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await requireMemberPlus(tx, ctx);
     const expired = await expireDueTx(tx, ctx, now);
     return { expired, count: expired.length };
@@ -911,7 +911,7 @@ export async function verifyStorefrontPayment(
   const input = parseOrThrow(
     storefrontVerifyPaymentSchema, rawInput);
   const now = nowOf(opts);
-  const pre = await db.asUser(ctx.userId, async (tx) => {
+  const pre = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const row = await loadInternalTx(tx, ctx, storefrontOrderId);
     const totals = await paymentTotalsTx(
@@ -955,7 +955,7 @@ export async function verifyStorefrontPayment(
     paymentId = result.payment.id;
     paymentReplayed = result.replayed;
   }
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const fresh = await loadInternalTx(
       tx, ctx, storefrontOrderId, true);
@@ -1029,7 +1029,7 @@ export async function rejectStorefrontProof(
   const input = parseOrThrow(
     storefrontRejectProofSchema, rawInput);
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const row = await loadInternalTx(
       tx, ctx, storefrontOrderId, true);
@@ -1131,7 +1131,7 @@ export async function extendStorefrontDeadline(
   const input = parseOrThrow(
     storefrontExtendDeadlineSchema, rawInput);
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const row = await loadInternalTx(
       tx, ctx, storefrontOrderId, true);
@@ -1214,7 +1214,7 @@ export async function cancelStorefrontOrderInternal(
   const input = parseOrThrow(
     storefrontInternalCancelSchema, rawInput);
   const now = nowOf(opts);
-  const pre = await db.asUser(ctx.userId, async (tx) => {
+  const pre = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const row = await loadInternalTx(tx, ctx, storefrontOrderId);
     return markInternal({ role, row }); // uso interno, não exposto
@@ -1228,7 +1228,7 @@ export async function cancelStorefrontOrderInternal(
   if (confirmed) requireAdmin(pre.role);
 
   if (!confirmed && row.order_status !== "cancelado") {
-    await db.asUser(ctx.userId, async (tx) => {
+    await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await requireMemberPlus(tx, ctx);
       const fresh = await loadInternalTx(
         tx, ctx, storefrontOrderId, true);
@@ -1256,7 +1256,7 @@ export async function cancelStorefrontOrderInternal(
   let settlementPaymentId: string | null = null;
   if (input.settlement) {
     requireAdmin(pre.role);
-    const existing = await db.asUser(ctx.userId, async (tx) =>
+    const existing = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       (await tx.query(
         `select id from public.sales_order_payments
          where company_id=$1 and sales_order_id=$2
@@ -1285,7 +1285,7 @@ export async function cancelStorefrontOrderInternal(
     }
   }
 
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const fresh = await loadInternalTx(
       tx, ctx, storefrontOrderId, true);
@@ -1400,7 +1400,7 @@ export async function rotateStorefrontTrackingToken(
 ) {
   const now = nowOf(opts);
   const token = randomBytes(32).toString("base64url");
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     requireAdmin(role);
     const row = await loadInternalTx(
@@ -1440,7 +1440,7 @@ export async function revokeStorefrontTrackingToken(
   opts?: StorefrontOrdersOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     requireAdmin(role);
     const row = await loadInternalTx(

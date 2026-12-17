@@ -749,7 +749,7 @@ export async function getProductionOrderMaterials(
   db: Database, ctx: Ctx, orderId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const detail = await orderMaterialsDetailTx(tx, ctx, orderId);
       return { ...detail, role };
@@ -919,7 +919,7 @@ export async function completeProductionReservation(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       if (input.allowPartial) {
@@ -1763,7 +1763,7 @@ export async function reverseProductionConsumption(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       await orderRowTx(tx, ctx, orderId);
@@ -1954,7 +1954,7 @@ export async function postProductionOutputToStock(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const order = await orderRowTx(tx, ctx, orderId);
@@ -2047,7 +2047,7 @@ export async function reverseProductionOutput(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const order = await orderRowTx(tx, ctx, orderId);
@@ -2117,7 +2117,7 @@ export async function getProductionMaterials(
   db: Database, ctx: Ctx, query: ProductionMaterialsQuery,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
       const timezone = await companyTimezoneTx(tx, ctx);
       const from = query.date ?? query.from ?? null;
@@ -2460,7 +2460,7 @@ export async function createProductionShoppingList(
     notes: input.notes ?? null,
   });
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const prior = (await tx.query(
@@ -2578,7 +2578,7 @@ export async function listProductionShoppingLists(
   db: Database, ctx: Ctx, query: ProductionShoppingListsQuery,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const offset = (query.page - 1) * query.pageSize;
       const rows = (await tx.query(
@@ -2625,7 +2625,7 @@ export async function getProductionShoppingList(
   db: Database, ctx: Ctx, listId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const detail = await shoppingListDetailTx(tx, ctx, listId);
       return { ...detail, role };
@@ -2646,7 +2646,7 @@ export async function actionProductionShoppingList(
 ) {
   const now = nowOf(opts);
   try {
-    const prepared = await db.asUser(ctx.userId, async (tx) => {
+    const prepared = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const list = (await tx.query(
@@ -2766,7 +2766,7 @@ export async function actionProductionShoppingList(
         totalAmount: order.totalAmount,
         deduplicated: !!(order as any).deduplicated,
       });
-      await db.asUser(ctx.userId, async (tx) => {
+      await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
         await tx.query(
           `update public.production_shopping_list_items
            set purchase_order_id = $3
@@ -2775,7 +2775,7 @@ export async function actionProductionShoppingList(
           [ctx.companyId, listId, order.id, supplierId]);
       });
     }
-    await db.asUser(ctx.userId, async (tx) => {
+    await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await tx.query(
         `update public.production_shopping_lists
          set status = 'convertida',

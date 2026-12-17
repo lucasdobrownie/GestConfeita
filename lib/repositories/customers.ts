@@ -55,7 +55,7 @@ function shapeSettings(r: any): SalesSettings & {
 }
 
 export async function getSalesSettings(db: Database, ctx: Ctx) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const row = (await tx.query(
       `select * from public.company_sales_settings where company_id=$1`,
@@ -76,7 +76,7 @@ export async function saveSalesSettings(
   db: Database, ctx: Ctx, data: SalesSettingsInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const settings: SalesSettings = {
         timezone: data.timezone,
@@ -314,7 +314,7 @@ export async function listCustomers(
   o: { q: string; page: number; pageSize: number;
     status?: string; source?: string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const caps = capsOf(tx);
     const digits = o.q.replace(/\D/g, "");
@@ -409,7 +409,7 @@ async function customerDetailTx(tx: Tx, ctx: Ctx, id: string) {
 }
 
 export async function getCustomer(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const detail = await customerDetailTx(tx, ctx, id);
     if (!detail) throw new ApiError(404, "nao_encontrado",
@@ -485,7 +485,7 @@ export async function checkCustomerDuplicates(
     contacts?: { kind: string; value: string }[];
     excludeCustomerId?: string | null },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
     const doc = validateDocument(data.document ?? null, null);
     const contacts = (data.contacts ?? []).flatMap((c) => {
@@ -523,7 +523,7 @@ export async function saveCustomer(
   db: Database, ctx: Ctx, data: CustomerInput, id?: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
 
@@ -735,7 +735,7 @@ export async function deleteCustomer(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const r = await tx.query(
         `update public.customers set deleted_at=now(), status='inativo'
@@ -753,7 +753,7 @@ export async function deleteCustomer(
 export async function exportCustomer(
   db: Database, ctx: Ctx, id: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     const detail = await customerDetailTx(tx, ctx, id);
     if (!detail) throw new ApiError(404, "nao_encontrado",
@@ -776,7 +776,7 @@ export async function anonymizeCustomer(
   db: Database, ctx: Ctx, id: string, reason: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const existing = (await tx.query(
         `select id, anonymized_at from public.customers

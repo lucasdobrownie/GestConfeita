@@ -530,7 +530,7 @@ export async function listProductionOrders(
   opts?: ProductionOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const timezone = await companyTimezoneTx(tx, ctx);
     const params: unknown[] = [ctx.companyId];
@@ -580,7 +580,7 @@ export async function getProductionOrder(
   db: Database, ctx: Ctx, id: string, opts?: ProductionOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const timezone = await companyTimezoneTx(tx, ctx);
     const detail = await orderDetailTx(tx, ctx, id, now, timezone);
@@ -1151,7 +1151,7 @@ export async function createProductionOrders(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const result = await createProductionOrdersTx(tx, ctx, input, {
@@ -1169,7 +1169,7 @@ export async function patchProductionOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const timezone = await companyTimezoneTx(tx, ctx);
@@ -1417,7 +1417,7 @@ export async function actionProductionOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const timezone = await companyTimezoneTx(tx, ctx);
@@ -2120,7 +2120,7 @@ export async function actionProductionStep(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const timezone = await companyTimezoneTx(tx, ctx);
@@ -2389,7 +2389,7 @@ export async function getProductionGroupingSuggestions(
   db: Database, ctx: Ctx, opts?: ProductionOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const timezone = await companyTimezoneTx(tx, ctx);
     const settings = await productionSettingsTx(tx, ctx);
@@ -2493,7 +2493,7 @@ export async function getProductionAgenda(
   opts?: ProductionOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const timezone = await companyTimezoneTx(tx, ctx);
     const settings = await productionSettingsTx(tx, ctx);
@@ -2756,7 +2756,7 @@ export async function getProductionManualOptions(
   db: Database, ctx: Ctx,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const rows = (await tx.query(
         `${MANUAL_OPTION_SELECT}
@@ -2818,7 +2818,7 @@ export async function createProductionManualOrder(
     notes: input.notes ?? null,
   });
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const timezone = await companyTimezoneTx(tx, ctx);

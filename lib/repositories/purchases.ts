@@ -211,7 +211,7 @@ export async function listPurchaseOrders(
   o: { q: string; page: number; pageSize: number; status?: string;
        supplierId?: string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
     let where = `o.company_id = $1
@@ -249,7 +249,7 @@ export async function listPurchaseOrders(
 export async function getPurchaseOrder(
   db: Database, ctx: Ctx, orderId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const detail = await orderDetailTx(tx, ctx, orderId);
     if (!detail) throw new ApiError(404, "nao_encontrado");
@@ -312,7 +312,7 @@ export async function savePurchaseOrder(
   db: Database, ctx: Ctx, data: any, orderId?: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       if (!data.items?.length)
         throw new ApiError(400, "pedido_sem_itens",
@@ -478,7 +478,7 @@ export async function transitionPurchaseOrder(
   db: Database, ctx: Ctx, orderId: string, action: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const order = (await tx.query(
         `select * from public.purchase_orders
@@ -523,7 +523,7 @@ export async function cancelPurchaseOrder(
     if (!data.reason?.trim() || data.reason.trim().length < 3)
       throw new ApiError(400, "motivo_obrigatorio",
         "Cancelamento exige motivo.");
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       await tx.query(
@@ -703,7 +703,7 @@ export async function listGoodsReceipts(
   o: { q: string; page: number; pageSize: number;
        purchaseOrderId?: string; supplierId?: string; status?: string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
     let where = `gr.company_id = $1
@@ -742,7 +742,7 @@ export async function listGoodsReceipts(
 export async function getGoodsReceipt(
   db: Database, ctx: Ctx, receiptId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const detail = await receiptDetailTx(tx, ctx, receiptId);
     if (!detail) throw new ApiError(404, "nao_encontrado");
@@ -806,7 +806,7 @@ export async function createGoodsReceipt(
       })),
     });
 
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -1263,7 +1263,7 @@ export async function reverseGoodsReceipt(
     if (!input.reasonCode?.trim())
       throw new ApiError(400, "motivo_obrigatorio",
         "Estorno de recebimento exige motivo codificado.");
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,

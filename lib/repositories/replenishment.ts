@@ -187,7 +187,7 @@ async function getReplenishmentRaw(
   const simulation = input.simulation ?? [];
   const onlySuggested = input.onlySuggested ?? true;
   const { planned, onOrder, preferred, expiryLots, role, caps } =
-    await db.asUser(ctx.userId, async (tx) => {
+    await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const caps = capsOf(tx);
       const planned = await plannedConsumptionTx(tx, ctx, simulation);
@@ -413,7 +413,7 @@ export async function createReplenishmentDrafts(
     idempotencyKey?: string;
   } = {},
 ) {
-  const caps = await db.asUser(ctx.userId, async (tx) => {
+  const caps = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
     return capsOf(tx);
   });
@@ -431,7 +431,7 @@ export async function createReplenishmentDrafts(
       ? `Reposição (rascunho) chave:${input.idempotencyKey} fornecedor:${group.supplierId}`
       : "Reposição (rascunho gerado da sugestão)";
     if (input.idempotencyKey) {
-      const existing = await db.asUser(ctx.userId, async (tx) => {
+      const existing = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
         const row = (await tx.query(
           `select id, order_number, status, total_amount
            from public.purchase_orders

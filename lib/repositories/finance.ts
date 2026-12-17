@@ -374,7 +374,7 @@ export async function checkCategoryTx(
 // ------------------------------------------------------ contas/categorias
 export async function listFinanceAccounts(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       const rows = (await tx.query(
         `select a.*, b.balance, b.total_in, b.total_out,
@@ -395,7 +395,7 @@ export async function saveFinanceAccount(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const openingCents = centsOf(input.openingBalance ?? 0, false);
@@ -476,7 +476,7 @@ export async function saveFinanceAccount(
 
 export async function listFinanceCategories(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       // Viewer lê sem semear (ensure exige writer no banco).
       if (role !== "viewer") await ensureCategoriesTx(tx, ctx);
@@ -494,7 +494,7 @@ export async function saveFinanceCategory(
   db: Database, ctx: Ctx, input: FinanceCategoryInput, id?: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       await ensureCategoriesTx(tx, ctx);
@@ -534,7 +534,7 @@ export async function listFinanceEntries(
     page?: number; pageSize?: number } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const page = o.page ?? 1;
@@ -577,7 +577,7 @@ export async function getFinanceEntry(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const entry = await entryTx(tx, ctx, id);
@@ -613,7 +613,7 @@ export async function createFinanceEntry(
   db: Database, ctx: Ctx, input: FinanceEntryInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
@@ -669,7 +669,7 @@ export async function updateFinanceEntry(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
@@ -783,7 +783,7 @@ export async function cancelFinanceEntry(
   input: FinanceCancelEntryInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const current = await entryTx(tx, ctx, id);
@@ -826,7 +826,7 @@ export async function listFinanceSettlements(
   o: { accountId?: string; page?: number; pageSize?: number } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const page = o.page ?? 1;
@@ -857,7 +857,7 @@ export async function getFinanceSettlement(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const settlement = await settlementTx(tx, ctx, id);
@@ -872,7 +872,7 @@ export async function createFinanceSettlement(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
@@ -1004,7 +1004,7 @@ export async function reverseFinanceSettlement(
   input: FinanceReverseSettlementInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const original = await settlementTx(tx, ctx, id);
@@ -1196,7 +1196,7 @@ export async function allocateFinanceAdvance(
   input: FinanceAllocateAdvanceInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
@@ -1276,7 +1276,7 @@ export async function createFinanceTransfer(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // título/baixa manual: liberação financeira ou owner/admin
@@ -1379,7 +1379,7 @@ export async function listFinanceTransfers(
   db: Database, ctx: Ctx, o: { page?: number; pageSize?: number } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const page = o.page ?? 1;
@@ -1412,7 +1412,7 @@ export async function getFinanceOverview(
   db: Database, ctx: Ctx, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       await ensureCategoriesTx(tx, ctx);
@@ -1507,7 +1507,7 @@ export async function getFinanceCashFlow(
   o: { from?: string; to?: string } = {}, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: caixa/títulos só com liberação
       const today = financeToday(nowOf(opts));

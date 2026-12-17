@@ -119,7 +119,7 @@ async function reportRows(
   // Consultas SQL rodam na própria transação de usuário (RLS);
   // posição usa listStockItems, que abre a dela — sem aninhar.
   const tx: Tx = {
-    query: (sql, params) => db.asUser(ctx.userId,
+    query: (sql, params) => db.asUser(ctx.identity ?? ctx.userId,
       (inner) => inner.query(sql, params)),
   };
   const today = dateOf(new Date());
@@ -390,7 +390,7 @@ async function reportRows(
 export async function stockReport(
   db: Database, ctx: Ctx, o: StockReportOptions,
 ) {
-  const { role, caps } = await db.asUser(ctx.userId, async (tx) => {
+  const { role, caps } = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     return { role, caps: capsOf(tx) };
   });
@@ -519,7 +519,7 @@ export function stockReportCsv(
 export async function stockReportCsvExport(
   db: Database, ctx: Ctx, o: StockReportOptions,
 ): Promise<string> {
-  const caps = await db.asUser(ctx.userId, async (tx) => {
+  const caps = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     return capsOf(tx);
   });

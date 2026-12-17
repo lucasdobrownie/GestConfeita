@@ -96,7 +96,7 @@ function mapPricingError(e: unknown): never {
 
 async function run<T>(db: Database, ctx: Ctx, fn: (tx: Tx) => Promise<T>): Promise<T> {
   try {
-    return await db.asUser(ctx.userId, fn);
+    return await db.asUser(ctx.identity ?? ctx.userId, fn);
   } catch (e) {
     return mapPricingError(e);
   }

@@ -295,7 +295,7 @@ export async function listInstallmentGroups(
   db: Database, ctx: Ctx,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const rows = (await tx.query(
@@ -313,7 +313,7 @@ export async function getInstallmentGroup(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const group = await groupTx(tx, ctx, id);
@@ -332,7 +332,7 @@ export async function createInstallmentsForEntry(
   input: FinanceInstallmentsInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const hash = installmentsHash(entryId, null, input);
@@ -454,7 +454,7 @@ export async function renegotiateInstallmentGroup(
   input: FinanceInstallmentsInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const hash = installmentsHash(null, groupId, input);
@@ -564,7 +564,7 @@ export async function renegotiateInstallmentGroup(
 // ---------------------------------------------------------- recorrência
 export async function listRecurringRules(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const rows = (await tx.query(
@@ -580,7 +580,7 @@ export async function saveRecurringRule(
   id?: string, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       await ensureCategoriesTx(tx, ctx);
@@ -777,7 +777,7 @@ export async function generateRecurringEntries(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -818,7 +818,7 @@ export async function importStatement(
   opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -926,7 +926,7 @@ export async function listStatementImports(
   db: Database, ctx: Ctx, accountId?: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const params: unknown[] = [ctx.companyId];
@@ -953,7 +953,7 @@ export async function getReconciliation(
   o: { accountId?: string } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const accounts = (await tx.query(
@@ -1064,7 +1064,7 @@ export async function confirmReconciliationMatch(
   db: Database, ctx: Ctx, input: FinanceReconcileMatchInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -1096,7 +1096,7 @@ export async function undoReconciliationMatch(
   db: Database, ctx: Ctx, input: FinanceReconcileUndoInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -1147,7 +1147,7 @@ export async function ignoreStatementLine(
   input: FinanceStatementLineIgnoreInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -1174,7 +1174,7 @@ export async function unignoreStatementLine(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -1202,7 +1202,7 @@ export async function generateEntryFromStatementLine(
   input: FinanceStatementLineEntryInput, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
@@ -1376,7 +1376,7 @@ export async function syncFinanceSchedule(
   db: Database, ctx: Ctx, opts?: FinanceOpts,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin

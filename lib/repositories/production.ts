@@ -160,7 +160,7 @@ export async function companyTimezoneTx(
 export async function getProductionSettings(
   db: Database, ctx: Ctx,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const row = (await tx.query(
       `select * from public.company_production_settings
@@ -190,7 +190,7 @@ export async function saveProductionSettings(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const settings: ProductionSettings = {
@@ -294,7 +294,7 @@ export async function listProductionCapacityDays(
   db: Database, ctx: Ctx,
   query: { from?: string; to?: string } = {},
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId];
     let where = "company_id=$1";
@@ -319,7 +319,7 @@ export async function saveProductionCapacityDay(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const row = (await tx.query(
@@ -356,7 +356,7 @@ export async function deleteProductionCapacityDay(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const row = (await tx.query(
@@ -391,7 +391,7 @@ function shapeMemberCapacity(r: any) {
 export async function listProductionMemberCapacity(
   db: Database, ctx: Ctx,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const rows = (await tx.query(
       `select c.*, p.display_name, m.role as member_role
@@ -424,7 +424,7 @@ export async function saveProductionMemberCapacity(
   db: Database, ctx: Ctx, input: ProductionMemberCapacityInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const member = (await tx.query(
@@ -476,7 +476,7 @@ export async function deleteProductionMemberCapacity(
   db: Database, ctx: Ctx, userId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const row = (await tx.query(
@@ -500,7 +500,7 @@ export async function deleteProductionMemberCapacity(
 export async function getProductionCapacityOverview(
   db: Database, ctx: Ctx, query: ProductionCapacityQuery,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     if (diffDateKeys(query.from, query.to) > 61) {
       throw new ApiError(400, "periodo_longo",
@@ -639,7 +639,7 @@ async function templateRowTx(tx: Tx, ctx: Ctx, id: string) {
 export async function listProductionChecklistTemplates(
   db: Database, ctx: Ctx,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const rows = (await tx.query(
       `select t.*, c.name as category_name, r.name as recipe_name,
@@ -666,7 +666,7 @@ export async function listProductionChecklistTemplates(
 export async function getProductionChecklistTemplate(
   db: Database, ctx: Ctx, id: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     return { item: await templateRowTx(tx, ctx, id), role };
   });
@@ -677,7 +677,7 @@ export async function saveProductionChecklistTemplate(
   input: ProductionChecklistTemplateInput, id?: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       if (input.productCategoryId) {
@@ -754,7 +754,7 @@ export async function deleteProductionChecklistTemplate(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const row = (await tx.query(
@@ -867,7 +867,7 @@ export async function listProductionDemands(
   opts?: ProductionOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const timezone = await companyTimezoneTx(tx, ctx);
     const params: unknown[] = [ctx.companyId];
@@ -973,7 +973,7 @@ export async function getProductionDemand(
   db: Database, ctx: Ctx, id: string, opts?: ProductionOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const timezone = await companyTimezoneTx(tx, ctx);
     const row = (await tx.query(
@@ -1005,7 +1005,7 @@ export async function patchProductionDemandPriority(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const before = (await tx.query(
@@ -2157,7 +2157,7 @@ export async function syncProductionDemands(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       if (input.salesOrderId) {

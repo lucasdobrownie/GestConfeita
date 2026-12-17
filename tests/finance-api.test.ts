@@ -26,7 +26,7 @@ after(async () => {
 
 const req = (url: string, body?: unknown) => new Request(url, {
   method: body ? "POST" : "GET",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", origin: new URL(url).origin },
   body: body ? JSON.stringify(body) : undefined,
 });
 

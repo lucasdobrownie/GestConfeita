@@ -1226,7 +1226,7 @@ export async function listSalesOrders(
   opts?: SalesOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     if (role !== "viewer" && !opts?.readOnly) {
       await expireQuotesTx(tx, ctx, now);
@@ -1345,7 +1345,7 @@ export async function getSalesOrder(
   db: Database, ctx: Ctx, id: string, opts?: SalesOpts,
 ) {
   const now = nowOf(opts);
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     if (role !== "viewer" && !opts?.readOnly) {
       await expireQuotesTx(tx, ctx, now, id);
@@ -1365,7 +1365,7 @@ export async function createSalesOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const hash = payloadHash(input);
@@ -1448,7 +1448,7 @@ export async function updateSalesOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       if (role !== "viewer") await expireQuotesTx(tx, ctx, now, id);
@@ -1633,7 +1633,7 @@ export async function limitedEditSalesOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       await expireQuotesTx(tx, ctx, now, id);
@@ -1700,7 +1700,7 @@ export async function deleteSalesOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const before = await requireOrderTx(tx, ctx, id);
@@ -1758,7 +1758,7 @@ export async function transitionSalesOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       // Validade vencida expira antes de qualquer ação (aprovar vencido
@@ -2287,7 +2287,7 @@ export async function duplicateSalesOrder(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       await expireQuotesTx(tx, ctx, now, id);
@@ -2415,7 +2415,7 @@ export async function completeSalesOrderStock(
 ) {
   const now = nowOf(opts);
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const order = await requireOrderTx(tx, ctx, id);

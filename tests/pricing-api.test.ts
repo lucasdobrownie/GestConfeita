@@ -31,7 +31,7 @@ const ctxB = { userId: ownerB, companyId: companyB };
 
 const req = (url: string, body?: unknown, method = "POST") => new Request(url, {
   method: body === undefined ? "GET" : method,
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", origin: new URL(url).origin },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 const params = (id: string) => ({ params: Promise.resolve({ id }) });

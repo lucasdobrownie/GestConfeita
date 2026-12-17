@@ -29,7 +29,7 @@ after(async () => {
 const req = (url: string, body?: unknown, method = "PUT") =>
   new Request(url, {
     method: body ? method : "GET",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", origin: new URL(url).origin },
     body: body ? JSON.stringify(body) : undefined,
   });
 const ctx = (params: Record<string, string>) =>

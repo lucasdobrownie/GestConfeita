@@ -97,7 +97,7 @@ function normalizePeriodKey(raw?: string): AnalyticsPeriodKey
 }
 
 async function contextOf(db: Database, ctx: Ctx, now: Date) {
-  const base = await db.asUser(ctx.userId, async (tx) => {
+  const base = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const row = (await tx.query(
       `select app.company_timezone($1) as timezone`,

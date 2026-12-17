@@ -319,7 +319,7 @@ export async function listStockItems(
   o: { q: string; page: number; pageSize: number; kind?: string;
        onlyAlerts?: boolean; trackStock?: boolean },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const today = dateOf(new Date());
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
@@ -445,7 +445,7 @@ export async function listStockLots(
   o: { q: string; page: number; pageSize: number;
        itemId?: string; status?: string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const today = dateOf(new Date());
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
@@ -525,7 +525,7 @@ export async function listStockMovements(
   o: { page: number; pageSize: number; itemId?: string;
        operationId?: string; kind?: string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId];
     let where = `l.company_id = $1`;
@@ -583,7 +583,7 @@ export async function operationDetailTx(tx: Tx, ctx: Ctx, operationId: string) {
 export async function getStockOperation(
   db: Database, ctx: Ctx, operationId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const detail = await operationDetailTx(tx, ctx, operationId);
     if (!detail) throw new ApiError(404, "nao_encontrado");
@@ -594,7 +594,7 @@ export async function getStockOperation(
 export async function getStockItemDetail(
   db: Database, ctx: Ctx, itemId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const today = dateOf(new Date());
     const row = (await tx.query(
@@ -625,7 +625,7 @@ export async function getStockItemDetail(
 }
 
 export async function listStockLocations(db: Database, ctx: Ctx) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const rows = (await tx.query(
       `select id, name, is_default, is_active, created_at
@@ -644,7 +644,7 @@ export async function updateStockPolicy(
   db: Database, ctx: Ctx, itemId: string, data: any,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const current = (await tx.query(
         `select * from public.stock_items
@@ -707,7 +707,7 @@ export async function setStockLotStatus(
   data: { status: string; reason?: string | null },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       if (role === "viewer")
         throw new ApiError(403, "somente_leitura", "Seu papel é somente leitura.");
@@ -724,7 +724,7 @@ export async function setStockLotStatus(
 }
 
 export async function listStockAlerts(db: Database, ctx: Ctx) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const today = dateOf(new Date());
     const items = (await tx.query(
@@ -769,7 +769,7 @@ export async function listStockAlerts(db: Database, ctx: Ctx) {
 
 /** Confere saldos materializados contra o livro-razão (reconstrução). */
 export async function verifyStockBalances(db: Database, ctx: Ctx) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const itemRows = (await tx.query(
       `select b.stock_item_id, b.location_id, b.qty_on_hand, b.total_value,
@@ -830,7 +830,7 @@ export async function verifyStockBalances(db: Database, ctx: Ctx) {
 
 export async function rebuildStockBalances(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const result = (await tx.query<{ result: any }>(
         `select app.rebuild_stock_balances($1) as result`,
@@ -1145,7 +1145,7 @@ export async function postStockOperation(
   db: Database, ctx: Ctx, input: PostOperationInput,
 ) {
   try {
-    return await db.asUser(ctx.userId,
+    return await db.asUser(ctx.identity ?? ctx.userId,
       (tx) => postStockOperationTx(tx, ctx, input));
   } catch (e) { mapStockDbError(e); }
 }
@@ -1498,7 +1498,7 @@ export async function reverseStockOperation(
            reasonNotes?: string | null },
 ) {
   try {
-    return await db.asUser(ctx.userId,
+    return await db.asUser(ctx.identity ?? ctx.userId,
       (tx) => reverseStockOperationTx(tx, ctx, operationId, input));
   } catch (e) { mapStockDbError(e); }
 }

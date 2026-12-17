@@ -295,7 +295,7 @@ async function reservationDetailTx(
 export async function getStockReservation(
   db: Database, ctx: Ctx, reservationId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     await expireDueTx(tx, ctx);
     const detail = await reservationDetailTx(tx, ctx, reservationId);
@@ -456,7 +456,7 @@ export async function reserveStock(
   },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       return reserveStockTx(tx, ctx, input);
     });
@@ -512,7 +512,7 @@ export async function releaseStockReservationTx(
 /** Expira reservas vencidas da empresa; devolve quantas expiraram. */
 export async function expireStockReservations(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const result = (await tx.query<{ result: any }>(
         `select app.expire_stock_reservations($1) as result`,
@@ -527,7 +527,7 @@ async function transitionReservation(
   next: "liberada" | "expirada",
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       return transitionReservationTx(tx, ctx, reservationId, next);
     });
@@ -733,7 +733,7 @@ export async function deductStock(
   },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       return deductStockTx(tx, ctx, input);
     });
@@ -754,7 +754,7 @@ export async function postFinishedGoodsEntry(
   },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       return postFinishedGoodsEntryTx(tx, ctx, input);
     });
@@ -995,7 +995,7 @@ export async function explodeRecipeToContractItems(
   db: Database, ctx: Ctx,
   input: { recipeVersionId: string; batches: number | string },
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     return explodeRecipeTx(tx, ctx, input);
   });
