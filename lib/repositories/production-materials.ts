@@ -57,6 +57,7 @@ import {
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { markInternal } from "@/lib/repositories/permissions";
 import {
   companyTimezoneTx, insertProductionOrderEventTx,
   mapProductionDbError,
@@ -2715,8 +2716,10 @@ export async function actionProductionShoppingList(
           + "converter; cadastre o fornecedor do item ou revise "
           + "a lista.");
       }
-      return { done: false as const, role, items,
-        alreadyConverted: list.status === "convertida" };
+      // Uso interno: preço do item alimenta o rascunho de
+      // compra; o shape exposto da lista segue a matriz.
+      return markInternal({ done: false as const, role, items,
+        alreadyConverted: list.status === "convertida" });
     });
     if (prepared.done) {
       const detail = await getProductionShoppingList(db, ctx, listId);

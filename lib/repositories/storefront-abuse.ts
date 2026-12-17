@@ -129,20 +129,28 @@ export async function cleanupStorefrontAbuseTx(
     quotesExpired: expired.length };
 }
 
-/** Limpeza como servidor da loja (a tabela é só dele). */
+/**
+ * Limpeza como servidor da loja, escopada à empresa (Etapa 1:
+ * sem contexto de empresa a loja não alcança tabela nenhuma;
+ * limpeza multi-empresa é job da camada comercial, não desta
+ * transação). Os chamadores internos já passam a própria
+ * empresa.
+ */
 export async function cleanupStorefrontAbuse(
-  db: Database, opts: { now?: Date; companyId?: string } = {},
+  db: Database, opts: { now?: Date; companyId: string },
 ) {
   const now = opts.now ?? new Date();
-  return db.asStorefrontServer((tx) =>
+  return db.asStorefrontServer(opts.companyId, (tx) =>
     cleanupStorefrontAbuseTx(tx, now, opts.companyId));
 }
 
 /**
- * Resolve a empresa da loja ligada pelo slug/alias, só para
- * contar a tentativa no escopo certo. Slug desconhecido ou loja
- * desligada devolve null (a ação em si responde o 404 genérico
- * de sempre; sem empresa não há onde contar).
+ * Resolve a empresa da loja ligada pelo slug/alias ANTES da
+ * transação da loja, pela função pública mínima de resolução
+ * (só devolve o id de loja ligada de empresa ativa). Slug
+ * desconhecido ou loja desligada devolve null (a ação em si
+ * responde o 404 genérico de sempre; sem empresa não há onde
+ * contar nem contexto para abrir a transação escopada).
  */
 export async function resolveStorefrontCompanyId(
   db: Database, slug: string,
@@ -150,14 +158,9 @@ export async function resolveStorefrontCompanyId(
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)
       || slug.length < 3 || slug.length > 63)
     return null;
-  return db.asStorefrontServer(async (tx) => {
+  return db.asAnon(async (tx) => {
     const row = (await tx.query(
-      `select s.company_id from public.storefront_settings s
-       join public.companies co on co.id = s.company_id
-         and co.status = 'ativa' and co.deleted_at is null
-       where s.is_enabled and (s.slug = $1 or exists (
-         select 1 from public.storefront_slug_aliases a
-         where a.company_id = s.company_id and a.slug = $1))`,
+      `select app.storefront_company_id_for_slug($1) as company_id`,
       [slug])).rows[0] as any;
     return row?.company_id ?? null;
   });
@@ -172,6 +175,6 @@ export async function assertStorefrontRateLimit(
   action: StorefrontRateAction, opts: RateLimitOpts = {},
 ): Promise<void> {
   if (!companyId) return;
-  await db.asStorefrontServer((tx) =>
+  await db.asStorefrontServer(companyId, (tx) =>
     assertStorefrontRateLimitTx(tx, companyId, action, opts));
 }

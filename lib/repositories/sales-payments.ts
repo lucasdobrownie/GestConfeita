@@ -41,6 +41,9 @@ import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
 import {
+  capsOf, requireAttachments, requireFinancialAttachments,
+} from "@/lib/repositories/permissions";
+import {
   detailTx, expireQuotesTx, insertEventTx, mapSalesDbError,
   orderLabelOf, paymentTotalsTx, requireOrderTx,
   resolveOrderNotificationsTx, settingsTx, shapeAttachment,
@@ -647,27 +650,36 @@ export async function deleteSalesAttachment(
   } catch (e) { mapSalesDbError(e); }
 }
 
-/** Leitura privada: empresa/papel conferidos no banco antes do arquivo. */
+/**
+ * Leitura privada: empresa/papel conferidos no banco antes do
+ * arquivo. Matriz: comprovante só com liberação financeira;
+ * referência/outro só equipe operacional (viewer não baixa).
+ */
 export async function getSalesAttachmentFile(
   db: Database, ctx: Ctx, attachmentId: string,
 ) {
-  const row = await db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
-    return (await tx.query(
+    const row = (await tx.query(
       `select * from public.sales_attachments
        where company_id=$1 and id=$2 and deleted_at is null`,
       [ctx.companyId, attachmentId])).rows[0] as any;
+    if (!row) {
+      throw new ApiError(404, "anexo_nao_encontrado",
+        "Anexo não encontrado nesta empresa.");
+    }
+    if (row.purpose === "comprovante") {
+      requireFinancialAttachments(tx);
+    } else {
+      requireAttachments(tx);
+    }
+    return {
+      attachment: shapeAttachment(row),
+      bytes: readAttachmentFile(row.storage_path),
+      mimeType: row.mime_type as string,
+      originalName: row.original_name as string,
+    };
   });
-  if (!row) {
-    throw new ApiError(404, "anexo_nao_encontrado",
-      "Anexo não encontrado nesta empresa.");
-  }
-  return {
-    attachment: shapeAttachment(row),
-    bytes: readAttachmentFile(row.storage_path),
-    mimeType: row.mime_type as string,
-    originalName: row.original_name as string,
-  };
 }
 
 export async function listCustomerAttachments(
@@ -680,7 +692,13 @@ export async function listCustomerAttachments(
        where company_id=$1 and customer_id=$2 and deleted_at is null
        order by created_at desc, id desc`,
       [ctx.companyId, customerId])).rows as any[];
-    return { items: rows.map(shapeAttachment), role };
+    // Matriz: viewer não lista anexos; comprovante só com
+    // liberação financeira.
+    const caps = capsOf(tx);
+    const visible = !caps?.attachments ? []
+      : rows.filter((r) => caps.financialAttachments
+          || r.purpose !== "comprovante");
+    return { items: visible.map(shapeAttachment), role };
   });
 }
 

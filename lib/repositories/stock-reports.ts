@@ -11,6 +11,8 @@ import { Dec } from "@/lib/domain/decimal";
 import { dateOf, daysUntilExpiry, expiryBucket } from "@/lib/domain/stock";
 import { ApiError } from "@/lib/validation";
 import { roleOf, type Ctx } from "@/lib/repositories";
+import { capsOf } from "@/lib/repositories/permissions";
+import { scrubShape } from "@/lib/domain/permissions";
 import { listStockItems } from "@/lib/repositories/stock";
 
 export const STOCK_REPORT_KINDS = [
@@ -170,7 +172,7 @@ async function reportRows(
           .sort((a, b) => Math.abs(b.costDivergencePct ?? 0)
             - Math.abs(a.costDivergencePct ?? 0));
       }
-      const totalValue = rows.reduce((s, r) => s + r.totalValue, 0);
+      const totalValue = rows.reduce((s, r) => s + (r.totalValue ?? 0), 0);
       return {
         rows,
         summary: {
@@ -388,9 +390,23 @@ async function reportRows(
 export async function stockReport(
   db: Database, ctx: Ctx, o: StockReportOptions,
 ) {
-  const role = await db.asUser(ctx.userId, (tx) => roleOf(tx, ctx));
+  const { role, caps } = await db.asUser(ctx.userId, async (tx) => {
+    const role = await roleOf(tx, ctx);
+    return { role, caps: capsOf(tx) };
+  });
+  // Matriz: divergência de custo é relatório de custo; sem
+  // liberação financeira, negado (API e CSV, que passa aqui).
+  if (o.kind === "divergencia_custo" && !caps?.costs) {
+    throw new ApiError(403, "custos_restritos",
+      "Custos restritos a owner/admin ou member com liberação "
+      + "financeira expressa.");
+  }
   const { rows, summary } = await reportRows(db, ctx, o);
-  return { kind: o.kind, role, rows, total: rows.length, summary };
+  const result = { kind: o.kind, role, rows,
+    total: rows.length, summary };
+  // Matriz: relatório montado fora da transação; custo/valor só
+  // com liberação financeira, quantidades operacionais visíveis.
+  return caps ? scrubShape(caps, result) : result;
 }
 
 // ------------------------------------------------------------------ CSV
@@ -479,10 +495,19 @@ CSV_COLUMNS.sem_movimento = CSV_COLUMNS.posicao;
 CSV_COLUMNS.divergencia_custo = CSV_COLUMNS.posicao;
 CSV_COLUMNS.lote = CSV_COLUMNS.movimentacoes;
 
+const COST_CSV_KEYS = new Set([
+  "averageUnitCost", "replacementUnitCost", "costDivergencePct",
+  "totalValue", "acquisitionUnitCost", "valueAtAverage",
+  "unitCost", "totalCost", "divergenceValue",
+]);
+
 export function stockReportCsv(
   kind: StockReportKind, rows: Record<string, any>[],
+  opts: { includeCosts?: boolean } = {},
 ): string {
-  const columns = CSV_COLUMNS[kind];
+  // Matriz: sem liberação de custos, a coluna nem aparece.
+  const columns = CSV_COLUMNS[kind].filter((col) =>
+    opts.includeCosts !== false || !COST_CSV_KEYS.has(col.key));
   const lines = rows.map((row) => columns.map((col) =>
     col.numeric
       ? csvNumber(row[col.key], col.places ?? 6)
@@ -494,6 +519,11 @@ export function stockReportCsv(
 export async function stockReportCsvExport(
   db: Database, ctx: Ctx, o: StockReportOptions,
 ): Promise<string> {
+  const caps = await db.asUser(ctx.userId, async (tx) => {
+    await roleOf(tx, ctx);
+    return capsOf(tx);
+  });
   const report = await stockReport(db, ctx, o);
-  return stockReportCsv(o.kind, report.rows);
+  return stockReportCsv(o.kind, report.rows,
+    { includeCosts: !!caps?.costs });
 }

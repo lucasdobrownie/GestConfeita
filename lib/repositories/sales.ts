@@ -55,6 +55,7 @@ import {
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { capsOf } from "@/lib/repositories/permissions";
 import {
   resolveOrderNotificationsTx, upsertNotificationTx,
 } from "@/lib/repositories/notifications-core";
@@ -662,14 +663,10 @@ function requireEmittable(built: BuiltDocument, input: SalesOrderInput) {
 async function nextNumberTx(
   tx: Tx, ctx: Ctx, kind: "orcamento" | "encomenda", year: number,
 ): Promise<number> {
+  // Numeração pela função definer (Etapa 1): contador não é
+  // escrito direto pelo papel da aplicação.
   const row = (await tx.query(
-    `insert into public.sales_document_counters(
-       company_id, document_kind, year, next_number)
-     values ($1,$2,$3,2)
-     on conflict (company_id, document_kind, year)
-     do update set next_number =
-       public.sales_document_counters.next_number + 1
-     returning next_number - 1 as number`,
+    `select app.next_sales_document_number($1, $2, $3) as number`,
     [ctx.companyId, kind, year])).rows[0] as any;
   return Number(row.number);
 }
@@ -1236,14 +1233,23 @@ export async function listSalesOrders(
     }
     const params: unknown[] = [ctx.companyId, `%${o.q}%`,
       o.q.replace(/\D/g, "")];
+    // Matriz: busca não vira oráculo de nome/contato do cliente.
+    const caps = capsOf(tx);
+    const nameSearch = caps?.customerNames
+      ? `coalesce(o.customer_snapshot->>'name', c.name) ilike $2 or `
+      : "";
+    const contactSearch = caps?.contacts
+      ? `coalesce(o.customer_snapshot->>'contactNormalized','') ilike $2 or `
+      : "";
+    const contactDigits = caps?.contacts
+      ? `or coalesce(o.customer_snapshot->>'contactNormalized','')
+          like '%' || $3 || '%'`
+      : "";
     let where = `o.company_id=$1 and o.deleted_at is null and (
-      coalesce(o.customer_snapshot->>'name', c.name) ilike $2
-      or coalesce(o.customer_snapshot->>'contactNormalized','') ilike $2
-      or ($3 <> '' and (
+      ${nameSearch}${contactSearch}($3 <> '' and (
         coalesce(o.quote_number::text,'') like '%' || $3 || '%'
         or coalesce(o.order_number::text,'') like '%' || $3 || '%'
-        or coalesce(o.customer_snapshot->>'contactNormalized','')
-          like '%' || $3 || '%'))
+        ${contactDigits}))
       or exists (select 1 from public.sales_order_items i
         where i.company_id=o.company_id and i.sales_order_id=o.id
           and i.deleted_at is null and i.name_snapshot ilike $2))`;

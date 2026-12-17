@@ -774,8 +774,9 @@ test("compras: falta real com fórmula, rascunhos por fornecedor",
     assert.equal(applied.resultado.rascunhos.length, 1);
     assert.equal(applied.resultado.rascunhos[0].estado,
       "rascunho");
-    assert.equal(
-      Number(applied.resultado.rascunhos[0].total), 20);
+    // Matriz: total de compra é custo; member sem liberação
+    // financeira aplica o rascunho sem receber o valor.
+    assert.equal(applied.resultado.rascunhos[0].total, undefined);
     assert.equal(await count(
       `select count(*)::int as total
        from public.purchase_orders where company_id=$1`),

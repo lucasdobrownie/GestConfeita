@@ -400,7 +400,7 @@ test("histórico privado: colega, viewer e outra empresa não leem (repo e SQL d
       /row-level security|foreign key/);
     // Papel da loja e visitante: nenhum grant nas tabelas de IA.
     await assert.rejects(
-      db.asStorefrontServer((tx) => tx.query(
+      db.asStorefrontServer(A, (tx) => tx.query(
         `select * from public.ai_settings`)),
       /permission denied/);
     await assert.rejects(

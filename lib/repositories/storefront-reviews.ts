@@ -101,7 +101,8 @@ export async function submitStorefrontReview(
     rating: input.rating, text: input.text ?? null,
     productId: input.productId ?? null,
   }));
-  return db.asStorefrontServer(async (tx) => {
+  if (!companyId) throw notFound();
+  return db.asStorefrontServer(companyId, async (tx) => {
     const settings = (await tx.query(
       `select s.* from public.storefront_settings s
        join public.companies co on co.id = s.company_id

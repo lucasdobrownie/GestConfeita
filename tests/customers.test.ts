@@ -177,8 +177,12 @@ test("cliente completo: contatos, endereço, consentimento, histórico vazio", a
       isDefault: true,
     }],
   }));
-  assert.equal(maria.document, "52998224725");
-  assert.equal(maria.documentFormatted, "529.982.247-25");
+  // Matriz: member cadastra, mas documento volta mascarado;
+  // owner lê completo.
+  assert.equal(maria.document, "***.***.247-**");
+  assert.equal(maria.documentFormatted, "***.***.247-**");
+  const mariaOwner = await getCustomer(db, ownerCtx, maria.id);
+  assert.equal(mariaOwner.document, "52998224725");
   assert.deepEqual(maria.tags, ["VIP"]);
   assert.ok(maria.marketingConsentAt);
   assert.ok(maria.privacyNoticeAckAt);
@@ -188,12 +192,17 @@ test("cliente completo: contatos, endereço, consentimento, histórico vazio", a
   assert.equal(maria.addresses[0].zipCode, "50000000");
   assert.equal(maria.addresses[0].state, "PE");
   assert.equal(maria.history.ordersCount, 0);
-  assert.equal(maria.history.totalSpent, 0);
+  // Histórico comercial agregado exige liberação comercial.
+  assert.equal(maria.history.totalSpent, undefined);
   assert.equal(maria.history.lastOrderAt, null);
 });
 
 test("lista: busca, documento mascarado e sem dado sensível", async () => {
-  const byPhone = await listCustomers(db, viewerCtx,
+  // Matriz: busca do viewer não é oráculo de contato/nome.
+  const byPhoneViewer = await listCustomers(db, viewerCtx,
+    { q: "999991234", page: 1, pageSize: 20 });
+  assert.equal(byPhoneViewer.total, 0);
+  const byPhone = await listCustomers(db, memberCtx,
     { q: "999991234", page: 1, pageSize: 20 });
   assert.equal(byPhone.total, 1);
   assert.equal(byPhone.items[0].document, null);
@@ -309,7 +318,9 @@ test("edição substitui contatos e consentimento revoga/preserva", async () => 
 
 test("papéis: viewer lê e não escreve; member não exclui/exporta/anonimiza", async () => {
   const read = await getCustomer(db, viewerCtx, maria.id);
-  assert.equal(read.name, "Maria Silva");
+  // Matriz: viewer resumido, sem nome/contatos do cliente.
+  assert.equal(read.name, undefined);
+  assert.equal(read.contacts, undefined);
   await assert.rejects(saveCustomer(db, viewerCtx, customerInput()),
     (e: any) => e.code === "somente_leitura");
   await assert.rejects(deleteCustomer(db, memberCtx, maria.id),

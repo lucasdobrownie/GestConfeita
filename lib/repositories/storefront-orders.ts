@@ -49,6 +49,7 @@ import {
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { markInternal } from "@/lib/repositories/permissions";
 import {
   resolveOrderNotificationsTx, upsertNotificationTx,
 } from "@/lib/repositories/notifications-core";
@@ -426,14 +427,17 @@ export async function declareStorefrontPayment(
   const input = parseOrThrow(
     storefrontDeclarePaymentSchema, rawInput);
   const now = nowOf(opts);
-  await assertStorefrontRateLimit(db,
-    await resolveStorefrontCompanyId(db, slug),
+  const companyId = await resolveStorefrontCompanyId(db, slug);
+  await assertStorefrontRateLimit(db, companyId,
     "acompanhamento", { now, ip: opts?.ip ?? null,
       contactHash: sha256(`gestconfeita-loja-token:${token}`) });
+  if (!companyId)
+    throw new ApiError(404, "acompanhamento_nao_encontrado",
+      "Acompanhamento não encontrado.");
   type Outcome = { kind: "ok"; result: any }
     | { kind: "expired" };
   const outcome: Outcome = await db.asStorefrontServer(
-    async (tx): Promise<Outcome> => {
+    companyId, async (tx): Promise<Outcome> => {
       const { row, ctx } = await resolveTrackingTx(
         tx, slug, token, now);
       const prior = await findEventTx(
@@ -512,16 +516,19 @@ export async function uploadStorefrontProof(
   const mime = validateAttachment(file.bytes, file.declaredType);
   const proofSha = sha256Hex(file.bytes);
   const now = nowOf(opts);
-  await assertStorefrontRateLimit(db,
-    await resolveStorefrontCompanyId(db, slug),
+  const companyId = await resolveStorefrontCompanyId(db, slug);
+  await assertStorefrontRateLimit(db, companyId,
     "comprovante", { now, ip: opts?.ip ?? null,
       contactHash: sha256(`gestconfeita-loja-token:${token}`) });
+  if (!companyId)
+    throw new ApiError(404, "acompanhamento_nao_encontrado",
+      "Acompanhamento não encontrado.");
   let savedPath: string | null = null;
   try {
     type Outcome = { kind: "ok"; result: any }
       | { kind: "expired" };
     const outcome: Outcome = await db.asStorefrontServer(
-      async (tx): Promise<Outcome> => {
+      companyId, async (tx): Promise<Outcome> => {
         const { row, ctx } = await resolveTrackingTx(
           tx, slug, token, now);
         const prior = await findEventTx(
@@ -614,11 +621,14 @@ export async function cancelStorefrontOrderByCustomer(
   const input = parseOrThrow(
     storefrontCustomerCancelSchema, rawInput);
   const now = nowOf(opts);
-  await assertStorefrontRateLimit(db,
-    await resolveStorefrontCompanyId(db, slug),
+  const companyId = await resolveStorefrontCompanyId(db, slug);
+  await assertStorefrontRateLimit(db, companyId,
     "acompanhamento", { now, ip: opts?.ip ?? null,
       contactHash: sha256(`gestconfeita-loja-token:${token}`) });
-  return db.asStorefrontServer(async (tx) => {
+  if (!companyId)
+    throw new ApiError(404, "acompanhamento_nao_encontrado",
+      "Acompanhamento não encontrado.");
+  return db.asStorefrontServer(companyId, async (tx) => {
     const { row, ctx } = await resolveTrackingTx(
       tx, slug, token, now);
     if (row.order_status === "cancelado")
@@ -662,18 +672,14 @@ export async function getStorefrontTrackingWithPayment(
   const now = nowOf(opts);
   if (!validateStorefrontSlug(slug)
       && /^[A-Za-z0-9_-]{16,200}$/.test(token)) {
-    await db.asStorefrontServer(async (tx) => {
-      const settings = (await tx.query(
-        `select s.company_id from public.storefront_settings s
-         where s.is_enabled and (s.slug=$1 or exists (
-           select 1 from public.storefront_slug_aliases a
-           where a.company_id=s.company_id and a.slug=$1))`,
-        [slug])).rows[0] as any;
-      if (!settings) return;
-      const ctx: Ctx = { userId: null,
-        companyId: settings.company_id, actorKind: "loja" };
-      await expireDueTx(tx, ctx, now);
-    });
+    const companyId = await resolveStorefrontCompanyId(db, slug);
+    if (companyId) {
+      await db.asStorefrontServer(companyId, async (tx) => {
+        const ctx: Ctx = { userId: null,
+          companyId, actorKind: "loja" };
+        await expireDueTx(tx, ctx, now);
+      });
+    }
   }
   return getStorefrontTracking(db, slug, token,
     { now, ip: opts?.ip ?? null });
@@ -902,8 +908,11 @@ export async function verifyStorefrontPayment(
          and idempotency_key=$3`,
       [ctx.companyId, row.sales_order_id,
         `loja-verificacao:${row.id}`])).rows[0] as any;
-    return { role, row, netPaidCents: totals.netPaidCents,
-      existingPaymentId: existingPayment?.id ?? null };
+    // Uso interno: vínculo do comprovante/sinal para registrar
+    // o pagamento; não é shape exposto.
+    return markInternal({ role, row,
+      netPaidCents: totals.netPaidCents,
+      existingPaymentId: existingPayment?.id ?? null });
   });
   const { row } = pre;
   if (row.order_status === "cancelado")
@@ -1190,7 +1199,7 @@ export async function cancelStorefrontOrderInternal(
   const pre = await db.asUser(ctx.userId, async (tx) => {
     const role = await requireMemberPlus(tx, ctx);
     const row = await loadInternalTx(tx, ctx, storefrontOrderId);
-    return { role, row };
+    return markInternal({ role, row }); // uso interno, não exposto
   });
   const { row } = pre;
   if (row.order_status === "entregue")

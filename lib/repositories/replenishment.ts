@@ -20,6 +20,8 @@ import { dateOf, daysUntilExpiry } from "@/lib/domain/stock";
 import type { UnitCode } from "@/lib/domain/units";
 import { ApiError } from "@/lib/validation";
 import { requireWrite, roleOf, type Ctx } from "@/lib/repositories";
+import { capsOf } from "@/lib/repositories/permissions";
+import { scrubShape } from "@/lib/domain/permissions";
 import { savePurchaseOrder } from "@/lib/repositories/purchases";
 import { explodeRecipeTx } from "@/lib/repositories/stock-contract";
 import {
@@ -178,15 +180,16 @@ async function onOrderTx(
   return map;
 }
 
-export async function getReplenishment(
+async function getReplenishmentRaw(
   db: Database, ctx: Ctx,
   input: { simulation?: SimulationEntry[]; onlySuggested?: boolean } = {},
 ) {
   const simulation = input.simulation ?? [];
   const onlySuggested = input.onlySuggested ?? true;
-  const { planned, onOrder, preferred, expiryLots, role } =
+  const { planned, onOrder, preferred, expiryLots, role, caps } =
     await db.asUser(ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
+      const caps = capsOf(tx);
       const planned = await plannedConsumptionTx(tx, ctx, simulation);
       const onOrder = await onOrderTx(tx, ctx);
       const preferredRows = (await tx.query(
@@ -217,7 +220,7 @@ export async function getReplenishment(
         list.push(row);
         expiryLots.set(row.stock_item_id, list);
       }
-      return { planned, onOrder, preferred, expiryLots, role };
+      return { planned, onOrder, preferred, expiryLots, role, caps };
     });
 
   const stock = await listStockItems(db, ctx, {
@@ -378,7 +381,21 @@ export async function getReplenishment(
       totalEstimatedValue: totalEstimated,
       totalEstimatedValueFormatted: fmtBrl(String(totalEstimated)),
     },
+    caps,
   };
+}
+
+/**
+ * Shape exposto da reposição: matriz aplicada (preço estimado e
+ * custo só com liberação financeira; quantidades operacionais
+ * visíveis). O cálculo interno de rascunhos usa a versão crua.
+ */
+export async function getReplenishment(
+  db: Database, ctx: Ctx,
+  input: { simulation?: SimulationEntry[]; onlySuggested?: boolean } = {},
+) {
+  const { caps, ...result } = await getReplenishmentRaw(db, ctx, input);
+  return caps ? scrubShape(caps, result) : result;
 }
 
 /**
@@ -396,10 +413,11 @@ export async function createReplenishmentDrafts(
     idempotencyKey?: string;
   } = {},
 ) {
-  await db.asUser(ctx.userId, async (tx) => {
+  const caps = await db.asUser(ctx.userId, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
+    return capsOf(tx);
   });
-  const replenishment = await getReplenishment(db, ctx, {
+  const replenishment = await getReplenishmentRaw(db, ctx, {
     simulation: input.simulation ?? [],
     onlySuggested: true,
   });
@@ -473,10 +491,11 @@ export async function createReplenishmentDrafts(
       order,
     });
   }
-  return {
+  const result = {
     drafts,
     withoutSupplier: replenishment.suggestions.filter(
       (s) => s.include && !s.supplierId),
     summary: replenishment.summary,
   };
+  return caps ? scrubShape(caps, result) : result;
 }

@@ -2,6 +2,7 @@ import type { Database, Tx } from "@/lib/db/client";
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { requireCosts } from "@/lib/repositories/permissions";
 import { slugify, type UnitCode } from "@/lib/domain/units";
 import { Dec } from "@/lib/domain/decimal";
 import {
@@ -1073,6 +1074,7 @@ export async function listSnapshots(db: Database, ctx: Ctx, id: string) {
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
+      requireCosts(tx); // matriz: custo da ficha só com liberação
       await recipeRow(tx, ctx, id);
       const rows = (await tx.query(
         `select * from public.recipe_cost_snapshots where company_id=$1 and recipe_id=$2
@@ -1335,6 +1337,7 @@ export async function previewRecipeCost(
   try {
     return await db.asUser(ctx.userId, async (tx) => {
       await roleOf(tx, ctx);
+      requireCosts(tx); // matriz: custo da ficha só com liberação
       const resolved = await resolvePayload(tx, ctx, data, data.recipeId ?? data.id);
       const cost = serializeRecipeCost(resolved.cost);
       return { ...cost, sections: cost.sectionSubtotals };

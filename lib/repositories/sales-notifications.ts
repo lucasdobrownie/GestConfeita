@@ -22,6 +22,7 @@ import { ApiError } from "@/lib/validation";
 import {
   audit, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { capsOf } from "@/lib/repositories/permissions";
 import {
   PAYMENT_AGG_LATERAL, expireQuotesTx, mapSalesDbError,
   orderLabelOf, paymentTotalsFromRow, settingsTx, shapeOrder,
@@ -284,7 +285,15 @@ export async function listNotifications(
         await expireQuotesTx(tx, ctx, now);
         await syncNotificationsTx(tx, ctx, now);
       }
+      // Matriz: notificação financeira só com liberação;
+      // aniversário (nome) só para quem vê nomes de cliente.
+      const caps = capsOf(tx);
+      const typeFilter = (!caps?.financial
+          ? " and type not like 'financeiro_%'" : "")
+        + (!caps?.customerNames
+          ? " and type <> 'aniversario_cliente'" : "");
       const where = `company_id=$1 and resolved_at is null`
+        + typeFilter
         + (o.unreadOnly ? " and read_at is null" : "");
       const total = Number((await tx.query(
         `select count(*) total from public.internal_notifications
@@ -292,7 +301,8 @@ export async function listNotifications(
       const unreadCount = Number((await tx.query(
         `select count(*) total from public.internal_notifications
          where company_id=$1 and resolved_at is null
-           and read_at is null`, [ctx.companyId])).rows[0]?.total ?? 0);
+           and read_at is null${typeFilter}`,
+        [ctx.companyId])).rows[0]?.total ?? 0);
       const rows = (await tx.query(
         `select * from public.internal_notifications
          where ${where}
@@ -301,7 +311,13 @@ export async function listNotifications(
         [ctx.companyId, o.pageSize, (o.page - 1) * o.pageSize],
       )).rows as any[];
       return {
-        items: rows.map(shapeNotification), total, unreadCount,
+        // Corpo traz nome/valor: sem nomes de cliente, só título.
+        items: rows.map((r) => {
+          const shaped = shapeNotification(r);
+          if (!caps?.customerNames) delete (shaped as any).body;
+          return shaped;
+        }),
+        total, unreadCount,
         page: o.page, pageSize: o.pageSize,
         pages: Math.max(1, Math.ceil(total / o.pageSize)), role,
       };
@@ -477,7 +493,8 @@ export async function getSalesAgenda(
            and birthday_month is not null and birthday_day is not null
          limit 2000`,
         [ctx.companyId])).rows as any[];
-      queues.aniversarios = customers
+      queues.aniversarios = !capsOf(tx)?.customerNames ? []
+        : customers
         .map((c) => {
           const next = nextBirthday(c.birthday_month, c.birthday_day,
             now, tz);

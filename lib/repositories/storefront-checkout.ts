@@ -528,11 +528,17 @@ async function evaluateCouponTx(
     return { ...empty, issue: { code: "cupom_invalido",
       message: generic } };
   // Validação só no servidor; código inexistente e cupom de outra
-  // loja respondem igual (cupom nunca é enumerável).
+  // loja respondem igual (cupom nunca é enumerável). No
+  // fechamento, advisory lock por empresa+código serializa a
+  // contagem de limites (a loja só lê cupons no banco — Etapa 1;
+  // SELECT FOR UPDATE exigiria UPDATE na tabela).
+  if (input.lock)
+    await tx.query(
+      `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
+      [`gestconfeita:cupom:${store.companyId}:${code}`]);
   const coupon = (await tx.query(
     `select * from public.storefront_coupons
-     where company_id = $1 and code = $2 and deleted_at is null
-     ${input.lock ? "for update" : ""}`,
+     where company_id = $1 and code = $2 and deleted_at is null`,
     [store.companyId, code])).rows[0] as any;
   const invalid = (message: string): CouponEvaluation =>
     ({ ...empty, code, issue: { code: "cupom_invalido", message } });
@@ -1199,7 +1205,10 @@ export async function createStorefrontQuote(
     await assertStorefrontRateLimit(db, companyId, "cupom",
       { now, ip: opts?.ip ?? null,
         normalizedWhatsapp: whatsappForLimit });
-  return db.asStorefrontServer(async (tx) => {
+  if (!companyId)
+    throw new ApiError(404, "loja_nao_encontrada",
+      "Loja não encontrada.");
+  return db.asStorefrontServer(companyId, async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const whatsapp = normalizedWhatsappOf(input.whatsapp);
     const cart = {
@@ -1251,7 +1260,11 @@ export async function listStorefrontWindows(
     items = parseOrThrow(
       z.array(storefrontCartItemSchema).max(50), parsed);
   }
-  return db.asStorefrontServer(async (tx) => {
+  const companyId = await resolveStorefrontCompanyId(db, slug);
+  if (!companyId)
+    throw new ApiError(404, "loja_nao_encontrada",
+      "Loja não encontrada.");
+  return db.asStorefrontServer(companyId, async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const { lines } = items.length
       ? await priceCartTx(tx, store, items)
@@ -1325,14 +1338,11 @@ export async function listStorefrontWindows(
 async function nextOrderNumberTx(
   tx: Tx, companyId: string, year: number,
 ): Promise<number> {
+  // Numeração pela função definer (Etapa 1): a loja não escreve
+  // direto na tabela de contadores.
   const row = (await tx.query(
-    `insert into public.sales_document_counters(
-       company_id, document_kind, year, next_number)
-     values ($1,'encomenda',$2,2)
-     on conflict (company_id, document_kind, year)
-     do update set next_number =
-       public.sales_document_counters.next_number + 1
-     returning next_number - 1 as number`,
+    `select app.next_sales_document_number($1, 'encomenda', $2)
+       as number`,
     [companyId, year])).rows[0] as any;
   return Number(row.number);
 }
@@ -1414,8 +1424,11 @@ export async function checkoutStorefrontOrder(
     | { kind: "order"; result: any }
     | { kind: "reconfirm"; code: string; message: string;
         quote: any };
+  if (!companyId)
+    throw new ApiError(404, "loja_nao_encontrada",
+      "Loja não encontrada.");
   const outcome: Outcome = await db.asStorefrontServer(
-    async (tx): Promise<Outcome> => {
+    companyId, async (tx): Promise<Outcome> => {
     const store = await resolveStoreTx(tx, slug);
     const payloadHash = checkoutPayloadHash(store, input, whatsapp);
     const trackingToken = trackingTokenFor(
@@ -1952,7 +1965,10 @@ export async function getStorefrontTracking(
   await assertStorefrontRateLimit(db, companyId,
     "acompanhamento", { now, ip: opts?.ip ?? null,
       contactHash: sha256(`gestconfeita-loja-token:${token}`) });
-  return db.asStorefrontServer(async (tx) => {
+  if (!companyId)
+    throw new ApiError(404, "loja_nao_encontrada",
+      "Loja não encontrada.");
+  return db.asStorefrontServer(companyId, async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const row = (await tx.query(
       `select so.*, o.status, o.order_number, o.order_year,

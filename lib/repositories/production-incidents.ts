@@ -243,14 +243,9 @@ export async function materialConsumedNetTx(
 async function nextOrderNumberTx(
   tx: Tx, ctx: Ctx, year: number,
 ): Promise<number> {
+  // Numeração pela função definer (Etapa 1).
   const row = (await tx.query(
-    `insert into public.production_order_counters(
-       company_id, year, next_number)
-     values ($1,$2,2)
-     on conflict (company_id, year)
-     do update set next_number =
-       public.production_order_counters.next_number + 1
-     returning next_number - 1 as number`,
+    `select app.next_production_order_number($1, $2) as number`,
     [ctx.companyId, year])).rows[0] as any;
   return Number(row.number);
 }
