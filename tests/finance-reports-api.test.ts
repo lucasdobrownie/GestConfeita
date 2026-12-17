@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 // com o contexto privado de desenvolvimento (owner do seed dev,
 // rotulado como exemplo). Dados lançados aqui são de teste.
 
-process.env.DOCEFLUXO_DB = "memory";
+process.env.GESTCONFEITA_DB = "memory";
 (process.env as Record<string, string>).NODE_ENV = "development";
-delete process.env.DOCEFLUXO_SEED_DEV;
+delete process.env.GESTCONFEITA_SEED_DEV;
 
 let reports: any, closings: any, reopen: any, corrections: any;
 let legacy: any, legacyImport: any, legacyMigrate: any;

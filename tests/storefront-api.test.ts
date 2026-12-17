@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 // (owner do seed dev, rotulado como exemplo). A rota pública não
 // usa esse contexto: resolve a empresa pelo slug como anon.
 
-process.env.DOCEFLUXO_DB = "memory";
+process.env.GESTCONFEITA_DB = "memory";
 (process.env as Record<string, string>).NODE_ENV = "development";
-delete process.env.DOCEFLUXO_SEED_DEV;
+delete process.env.GESTCONFEITA_SEED_DEV;
 
 let internal: any, catalog: any, product: any, photo: any;
 let hours: any, zones: any;

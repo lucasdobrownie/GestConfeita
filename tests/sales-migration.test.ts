@@ -31,9 +31,9 @@ import {
 // mapeada p/ produto/variação, stockDeducted sem baixar de novo,
 // referência/comprovante base64 validados, idempotência e RLS.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
-const storageDir = mkdtempSync(join(tmpdir(), "docefluxo-migracao-"));
-process.env.DOCEFLUXO_STORAGE_DIR = storageDir;
+process.env.GESTCONFEITA_SEED_DEV = "0";
+const storageDir = mkdtempSync(join(tmpdir(), "gestconfeita-migracao-"));
+process.env.GESTCONFEITA_STORAGE_DIR = storageDir;
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ownerA = "a1111111-1111-4111-8111-111111111111";
@@ -122,7 +122,7 @@ before(async () => {
     [A, product.id]);
 
   // SQLite no formato exato do sistema anterior.
-  const dir = mkdtempSync(join(tmpdir(), "docefluxo-orbe-"));
+  const dir = mkdtempSync(join(tmpdir(), "gestconfeita-orbe-"));
   const sqlitePath = join(dir, "orbe.db");
   const src = new DatabaseSync(sqlitePath);
   src.exec(`

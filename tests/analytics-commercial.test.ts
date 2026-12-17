@@ -35,7 +35,7 @@ import {
 // (delivered_at e competência no comparativo; a confirmação,
 // evento real, cai no período — é a semântica por data-evento).
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

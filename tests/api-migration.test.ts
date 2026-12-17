@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-process.env.DOCEFLUXO_DB = "memory";
+process.env.GESTCONFEITA_DB = "memory";
 (process.env as Record<string, string>).NODE_ENV = "development";
 
 let POSTcat: any, POSTprod: any, GETprod: any, POSTimg: any;
@@ -54,7 +54,7 @@ test("API valida entrada e cria categoria/produto com busca e paginação", asyn
 });
 
 test("migração assistida: contagens conferem e exemplo não vira dado real", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "docefluxo-migracao-"));
+  const dir = mkdtempSync(join(tmpdir(), "gestconfeita-migracao-"));
   const sqlitePath = join(dir, "orbe.db");
   const src = new DatabaseSync(sqlitePath);
   src.exec(`
@@ -68,7 +68,7 @@ test("migração assistida: contagens conferem e exemplo não vira dado real", a
   `);
   src.close();
   const { Database } = await import("../lib/db/client");
-  process.env.DOCEFLUXO_SEED_DEV = "0";
+  process.env.GESTCONFEITA_SEED_DEV = "0";
   const db = new Database();
   await db.waitReady();
   const { migrateOrbe } = await import("../scripts/migrate-orbe.mjs");

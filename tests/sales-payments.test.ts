@@ -41,9 +41,9 @@ import {
 // privados, agenda/filas, notificações deduplicadas, mensagens de
 // WhatsApp apenas preparadas, RLS e papéis.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
-const storageDir = mkdtempSync(join(tmpdir(), "docefluxo-anexos-"));
-process.env.DOCEFLUXO_STORAGE_DIR = storageDir;
+process.env.GESTCONFEITA_SEED_DEV = "0";
+const storageDir = mkdtempSync(join(tmpdir(), "gestconfeita-anexos-"));
+process.env.GESTCONFEITA_STORAGE_DIR = storageDir;
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

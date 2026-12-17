@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 
-process.env.DOCEFLUXO_DB = "memory";
+process.env.GESTCONFEITA_DB = "memory";
 (process.env as Record<string, string>).NODE_ENV = "development";
 
 let POSTrecipes: any, GETrecipes: any, POSTpreview: any;
@@ -165,7 +165,7 @@ test("foto da ficha: inválida recusada, PNG válido aceito e servido", async ()
 });
 
 test("migração staging: massa+recheio vira ficha vinculada com snapshot; idempotente; pendências", async () => {
-  process.env.DOCEFLUXO_SEED_DEV = "0";
+  process.env.GESTCONFEITA_SEED_DEV = "0";
   const { Database } = await import("../lib/db/client");
   const { migrateStagingRecipes } = await import("../lib/migration/staging-recipes");
   const { getRecipe } = await import("../lib/repositories/recipes");

@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 // Fase 7, etapa 1 — rotas /api/finance/** com o contexto privado de
 // desenvolvimento (owner do seed dev, rotulado como exemplo).
 
-process.env.DOCEFLUXO_DB = "memory";
+process.env.GESTCONFEITA_DB = "memory";
 (process.env as Record<string, string>).NODE_ENV = "development";
-delete process.env.DOCEFLUXO_SEED_DEV;
+delete process.env.GESTCONFEITA_SEED_DEV;
 
 let overview: any, accounts: any, entries: any, settlements: any;
 let reverse: any, cashFlow: any;

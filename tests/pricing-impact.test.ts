@@ -11,7 +11,7 @@ import {
   simulateVariantPricing, updatePricingSetting, createPricingSetting,
 } from "../lib/repositories/pricing";
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const ownerA = "a1111111-1111-4111-8111-111111111111";
 const memberA = "a2222222-2222-4222-8222-222222222222";

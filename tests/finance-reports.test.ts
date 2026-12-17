@@ -63,7 +63,7 @@ import {
 // rotuladas): lucro do mês da entrega R$ 232, caixa acumulado
 // +R$ 482 devendo a compra de R$ 300, margem da encomenda R$ 732.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

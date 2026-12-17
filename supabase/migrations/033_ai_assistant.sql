@@ -1,4 +1,4 @@
--- DoceFluxo Fase 10 · etapa 1 — assistente de IA: base
+-- GestConfeita Fase 10 · etapa 1 — assistente de IA: base
 -- (configurações, histórico privado, rascunhos, uso e cota;
 -- plano fase10 §2.4, §2.5, §4 etapa 1).
 --

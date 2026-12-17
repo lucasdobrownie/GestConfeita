@@ -15,7 +15,7 @@ import {
 // recorte de orçamentos/encomendas (plano §2.9), inclusive por ID
 // direto e SQL sob RLS.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ownerA = "a1111111-1111-4111-8111-111111111111";

@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { Database } from "../lib/db/client";
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ownerA = "a1111111-1111-4111-8111-111111111111";

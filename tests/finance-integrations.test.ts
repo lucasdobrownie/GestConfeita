@@ -59,7 +59,7 @@ import {
 // espelhadas, proteções do financeiro manual, backfill conferido,
 // RLS/papéis e o exemplo do plano §3.8 na parte desta etapa.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

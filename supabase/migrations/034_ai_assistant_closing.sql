@@ -1,4 +1,4 @@
--- DoceFluxo Fase 10 · etapa 4 e fechamento do núcleo
+-- GestConfeita Fase 10 · etapa 4 e fechamento do núcleo
 -- operacional (alertas, retenção, mascaramento, ajuda).
 --
 -- Duas completudes sobre a migração 033, sem tabela nova:

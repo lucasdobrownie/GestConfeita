@@ -23,7 +23,7 @@ import { listSalesOrders, transitionSalesOrder }
 // encomenda (plano §2.3/§2.4/§3.2–§3.6). IDs/dados rotulados de
 // teste; relógio fixo para janela/antecedência determinísticas.
 
-process.env.DOCEFLUXO_SEED_DEV = "0";
+process.env.GESTCONFEITA_SEED_DEV = "0";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ownerA = "a1111111-1111-4111-8111-111111111111";
