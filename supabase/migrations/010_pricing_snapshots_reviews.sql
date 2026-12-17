@@ -1,4 +1,4 @@
--- DoceFluxo Fase 3 · campos novos na ficha/variação, snapshots de
+-- GestConfeita Fase 3 · campos novos na ficha/variação, snapshots de
 -- precificação, fila de revisões, histórico de preço da variação e
 -- endurecimento do histórico de preço de ingrediente (plano §3.2–§3.5).
 -- Snapshots e históricos são imutáveis pela aplicação (sem policy/grant de

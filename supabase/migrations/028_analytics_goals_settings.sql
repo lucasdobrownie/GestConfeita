@@ -1,4 +1,4 @@
--- DoceFluxo Fase 8 · etapas 1–2 — relatórios e indicadores:
+-- GestConfeita Fase 8 · etapas 1–2 — relatórios e indicadores:
 -- configurações, metas e snapshot de categoria (plano fase8 §2,
 -- §3.8, §4.1, §4.4).
 --

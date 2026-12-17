@@ -1,4 +1,4 @@
--- DoceFluxo Fase 9 · etapa 1 — base da loja, publicação e catálogo
+-- GestConfeita Fase 9 · etapa 1 — base da loja, publicação e catálogo
 -- somente leitura (plano fase9 §2.1, §2.2, §2.6, §3.1, §3.2).
 --
 -- Escopo: configurações/slug/aliases, horários, exceções, zonas,
@@ -40,7 +40,7 @@ returns boolean language sql immutable as $$
     'financeiro','producao','receitas','precificacao','relatorios',
     'agenda','compras','inventario','fornecedores','ingredientes',
     'loja-configuracoes','static','assets','suporte','ajuda',
-    'termos','privacidade','docefluxo','null','undefined','public',
+    'termos','privacidade','gestconfeita','null','undefined','public',
     'auth','webhook','webhooks'])
 $$;
 

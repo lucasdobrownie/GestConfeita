@@ -1,4 +1,4 @@
--- DoceFluxo Fase 6 · etapa 3 — materiais, compras, baixa e saída
+-- GestConfeita Fase 6 · etapa 3 — materiais, compras, baixa e saída
 -- (plano fase6 §2.2, §2.3, §2.4, §3.4, §3.7, §4 etapa 3).
 --
 -- Escopo: necessidade consolidada de material por ordem (a partir

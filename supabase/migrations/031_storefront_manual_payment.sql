@@ -1,4 +1,4 @@
--- DoceFluxo Fase 9 · etapa 3 — Pix manual, expiração,
+-- GestConfeita Fase 9 · etapa 3 — Pix manual, expiração,
 -- cancelamento e compartilhamento (plano fase9 §2.4, §2.6,
 -- §3.4, §3.5, etapa 3).
 --

@@ -1,4 +1,4 @@
--- DoceFluxo Fase 4 · etapa 2 — compras e recebimentos (plano §2.6,
+-- GestConfeita Fase 4 · etapa 2 — compras e recebimentos (plano §2.6,
 -- §3.4, §3.9, §3.10). Pedido de compra com número sequencial por
 -- empresa, recebimento parcial/total/avulso com conferência
 -- (aceita/recusada), rateio de frete/desconto/outros gravado linha a

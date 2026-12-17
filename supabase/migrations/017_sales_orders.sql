@@ -1,4 +1,4 @@
--- DoceFluxo Fase 5 · etapa 2 — orçamentos, encomendas e itens
+-- GestConfeita Fase 5 · etapa 2 — orçamentos, encomendas e itens
 -- (plano fase5 §2.3–§2.5, §2.8, §2.9, §3.1–§3.3, §3.6, §4 etapa 2).
 --
 -- Documento único: sales_orders nasce orçamento (rascunho/emitido) e, ao

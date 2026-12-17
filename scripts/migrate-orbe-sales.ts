@@ -1,8 +1,8 @@
 // Migração de clientes/encomendas/pagamentos antigos (OrbeConfeitaria).
 // Uso: npm run migrate:orbe-sales -- <caminho-do-sqlite>
 // Empresa/usuário: DEV_COMPANY_ID/DEV_USER_ID do ambiente ou os de
-// desenvolvimento. Banco: DOCEFLUXO_DB_DIR ou data/pglite
-// (DOCEFLUXO_DB=memory p/ memória). Carrega o staging e migra com
+// desenvolvimento. Banco: GESTCONFEITA_DB_DIR ou data/pglite
+// (GESTCONFEITA_DB=memory p/ memória). Carrega o staging e migra com
 // relatório conferido em JSON; idempotente, exemplo nunca migra.
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -33,9 +33,9 @@ async function main() {
   };
   src.close();
 
-  const dataDir = process.env.DOCEFLUXO_DB === "memory"
+  const dataDir = process.env.GESTCONFEITA_DB === "memory"
     ? undefined
-    : (process.env.DOCEFLUXO_DB_DIR
+    : (process.env.GESTCONFEITA_DB_DIR
       || join(process.cwd(), "data", "pglite"));
   const db = new Database(dataDir);
   try {

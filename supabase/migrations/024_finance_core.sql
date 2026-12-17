@@ -1,4 +1,4 @@
--- DoceFluxo Fase 7 · etapa 1 — base financeira (plano fase7 §2–§3,
+-- GestConfeita Fase 7 · etapa 1 — base financeira (plano fase7 §2–§3,
 -- §4 etapa 1). Schema COMPLETO da fase já nesta migração para as
 -- etapas 2 (integrações), 3 (parcelamento/recorrência/conciliação) e
 -- 4 (relatórios/fechamento/migração antiga) não retrabalharem tabelas:

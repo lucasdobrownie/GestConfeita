@@ -1,4 +1,4 @@
--- DoceFluxo Fase 6 · etapa 2 — ordens, agrupamento, agenda e
+-- GestConfeita Fase 6 · etapa 2 — ordens, agrupamento, agenda e
 -- checklist executável (plano fase6 §2.1, §2.2, §2.4, §3.2–§3.6,
 -- §4 etapa 2, §4.1).
 --

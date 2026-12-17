@@ -1,4 +1,4 @@
--- DoceFluxo Fase 4 · etapa 3 — inventário, reservas (contrato) e
+-- GestConfeita Fase 4 · etapa 3 — inventário, reservas (contrato) e
 -- reposição (plano §2.4, §2.7, §2.8, §3.6–3.8).
 -- Inventário: sessão com escopo local/categoria/itens, contagem cega
 -- opcional, esperado congelado por item/lote, divergência com motivo,

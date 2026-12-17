@@ -1,4 +1,4 @@
--- DoceFluxo Fase 3 · configurações de precificação versionadas por empresa
+-- GestConfeita Fase 3 · configurações de precificação versionadas por empresa
 -- Convenções das Fases 1–2: uuid, company_id em tudo, FKs compostas
 -- (company_id, id), RLS por papel. Configurar é só owner/admin; leitura é de
 -- qualquer membro. Versão ativa/arquivada é imutável (editar = clonar para

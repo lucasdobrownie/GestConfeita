@@ -1,4 +1,4 @@
-// Migração assistida OrbeConfeitaria (SQLite) → DoceFluxo (PostgreSQL/PGlite), Fase 1.
+// Migração assistida OrbeConfeitaria (SQLite) → GestConfeita (PostgreSQL/PGlite), Fase 1.
 // Uso: node scripts/migrate-orbe.mjs <caminho-do-sqlite> [companyId] [userId]
 // Ingredientes viram cadastro + histórico de preço (fonte 'migracao'); estoque/validade e
 // receitas originais ficam em staging para as Fases 4 e 2. Receitas viram produtos em rascunho.
@@ -102,7 +102,7 @@ export async function migrateOrbe({ sqlitePath, pg, companyId, userId, includeEx
 async function main() {
   const [sqlitePath, companyId = "11111111-1111-4111-8111-111111111111", userId = "22222222-2222-4222-8222-222222222222"] = process.argv.slice(2);
   if (!sqlitePath) { console.error("Uso: node scripts/migrate-orbe.mjs <sqlite> [companyId] [userId] [--incluir-exemplos]"); process.exit(1); }
-  const dataDir = process.env.DOCEFLUXO_DB_DIR || join(process.cwd(), "data", "pglite");
+  const dataDir = process.env.GESTCONFEITA_DB_DIR || join(process.cwd(), "data", "pglite");
   mkdirSync(dataDir, { recursive: true });
   const pg = new PGlite(dataDir);
   const dir = join(process.cwd(), "supabase", "migrations");

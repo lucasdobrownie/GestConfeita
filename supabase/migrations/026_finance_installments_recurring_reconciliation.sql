@@ -1,4 +1,4 @@
--- DoceFluxo Fase 7 · etapa 3 — parcelamento, recorrência e
+-- GestConfeita Fase 7 · etapa 3 — parcelamento, recorrência e
 -- conciliação (plano fase7 §3.4–§3.5, §4 etapa 3).
 --
 -- O schema da etapa 1 (024) já tinha grupos de parcelas, regras

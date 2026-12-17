@@ -1,4 +1,4 @@
--- DoceFluxo Fase 2 · snapshots imutáveis de custo + controle da migração do staging
+-- GestConfeita Fase 2 · snapshots imutáveis de custo + controle da migração do staging
 -- Snapshot é foto do custo (publicação/manual/migração): preço novo muda o custo
 -- ATUAL, nunca o snapshot. Sem policy/grant de update/delete + trigger que rejeita.
 

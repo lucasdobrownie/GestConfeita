@@ -1,4 +1,4 @@
--- DoceFluxo Fase 7 · etapa 2 — integrações sem duplicidade e
+-- GestConfeita Fase 7 · etapa 2 — integrações sem duplicidade e
 -- backfill (plano fase7 §3.1–§3.2, §4 etapa 2).
 --
 -- O schema da etapa 1 (024) já tinha eventos de integração, títulos,

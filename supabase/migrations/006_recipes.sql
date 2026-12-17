@@ -1,4 +1,4 @@
--- DoceFluxo Fase 2 · receitas, versões, seções, itens, vínculo com variação e fotos
+-- GestConfeita Fase 2 · receitas, versões, seções, itens, vínculo com variação e fotos
 -- Convenções da Fase 1: uuid, company_id em tudo, FKs compostas (company_id, id),
 -- RLS por papel (owner/admin/member/viewer), soft delete onde há histórico.
 -- Composição mora na VERSÃO (publicada = imutável); a receita é a identidade.

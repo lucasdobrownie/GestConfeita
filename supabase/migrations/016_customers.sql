@@ -1,4 +1,4 @@
--- DoceFluxo Fase 5 · etapa 1 — clientes e configurações de venda
+-- GestConfeita Fase 5 · etapa 1 — clientes e configurações de venda
 -- (plano fase5 §2.1, §2.2, §2.9, §3.7, §4 etapa 1).
 --
 -- Convenções das fases anteriores: uuid, company_id em tudo, FKs compostas

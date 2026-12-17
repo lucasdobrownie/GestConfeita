@@ -1,4 +1,4 @@
--- DoceFluxo Fase 4 · etapa 1 — base de estoque (plano §2.1–2.5, §2.10).
+-- GestConfeita Fase 4 · etapa 1 — base de estoque (plano §2.1–2.5, §2.10).
 -- Livro-razão: operações + linhas imutáveis são a fonte da verdade;
 -- saldos materializados por item/lote são reconstruíveis das linhas.
 -- Postagem só pela função security definer app.post_stock_operation():

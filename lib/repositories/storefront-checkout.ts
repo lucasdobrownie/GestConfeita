@@ -125,7 +125,7 @@ const contentHash = (value: unknown) =>
  */
 function trackingTokenFor(companyId: string, key: string): string {
   return createHash("sha256")
-    .update(`docefluxo-loja-acompanhamento:${companyId}:${key}`)
+    .update(`gestconfeita-loja-acompanhamento:${companyId}:${key}`)
     .digest("base64url");
 }
 
@@ -485,7 +485,7 @@ interface CouponEvaluation {
 }
 
 const contactHashOf = (normalizedWhatsapp: string) =>
-  sha256(`docefluxo-loja-contato:${normalizedWhatsapp}`);
+  sha256(`gestconfeita-loja-contato:${normalizedWhatsapp}`);
 
 async function findCustomerByContactTx(
   tx: Tx, companyId: string, normalizedWhatsapp: string,
@@ -1951,7 +1951,7 @@ export async function getStorefrontTracking(
   const companyId = await resolveStorefrontCompanyId(db, slug);
   await assertStorefrontRateLimit(db, companyId,
     "acompanhamento", { now, ip: opts?.ip ?? null,
-      contactHash: sha256(`docefluxo-loja-token:${token}`) });
+      contactHash: sha256(`gestconfeita-loja-token:${token}`) });
   return db.asStorefrontServer(async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const row = (await tx.query(

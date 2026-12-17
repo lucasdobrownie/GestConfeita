@@ -1,4 +1,4 @@
--- DoceFluxo Fase 4 · etapa 1 — fornecedores completos (plano §2.5).
+-- GestConfeita Fase 4 · etapa 1 — fornecedores completos (plano §2.5).
 -- Expande `suppliers` sem recriar: documento CPF/CNPJ (só dígitos,
 -- validação de dígitos verificadores no servidor), endereço estruturado,
 -- condições comerciais e contatos múltiplos. O vínculo com itens

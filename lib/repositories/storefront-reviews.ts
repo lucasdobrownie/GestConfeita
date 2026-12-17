@@ -86,7 +86,7 @@ export async function submitStorefrontReview(
   const companyId = await resolveStorefrontCompanyId(db, slug);
   await assertStorefrontRateLimit(db, companyId, "avaliacao",
     { now, ip: opts?.ip ?? null,
-      contactHash: sha256(`docefluxo-loja-token:${token}`) });
+      contactHash: sha256(`gestconfeita-loja-token:${token}`) });
   if (honeypotTriggered(input.website))
     throw new ApiError(400, "dados_invalidos",
       "Não conseguimos registrar a avaliação. "

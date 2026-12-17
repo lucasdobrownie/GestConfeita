@@ -1,4 +1,4 @@
--- DoceFluxo Fase 7 · etapa 4 — relatórios, fechamento executável e
+-- GestConfeita Fase 7 · etapa 4 — relatórios, fechamento executável e
 -- migração antiga via staging (plano fase7 §3.3, §3.6–§3.8,
 -- §4 etapa 4).
 --

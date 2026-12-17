@@ -85,7 +85,7 @@ export function sanitizeOriginalName(
 }
 
 function root() {
-  return resolve(process.env.DOCEFLUXO_STORAGE_DIR
+  return resolve(process.env.GESTCONFEITA_STORAGE_DIR
     || join(process.cwd(), "storage-dev"));
 }
 

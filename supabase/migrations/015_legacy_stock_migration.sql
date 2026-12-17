@@ -1,4 +1,4 @@
--- DoceFluxo Fase 4 · etapa 3 — migração de abertura do estoque antigo
+-- GestConfeita Fase 4 · etapa 3 — migração de abertura do estoque antigo
 -- (plano §2.9, §3.9). O staging de ingredientes ganha controle de
 -- migração no mesmo padrão do staging de receitas: a abertura é uma
 -- operação `abertura` idempotente por item legado (origem única no

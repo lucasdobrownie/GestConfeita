@@ -2,8 +2,8 @@
 // OrbeConfeitaria) via staging conferido.
 // Uso: npm run migrate:orbe-finance -- <caminho-do-sqlite>
 // Empresa/usuário: DEV_COMPANY_ID/DEV_USER_ID do ambiente ou os de
-// desenvolvimento. Banco: DOCEFLUXO_DB_DIR ou data/pglite
-// (DOCEFLUXO_DB=memory p/ memória). Conta das baixas pagas:
+// desenvolvimento. Banco: GESTCONFEITA_DB_DIR ou data/pglite
+// (GESTCONFEITA_DB=memory p/ memória). Conta das baixas pagas:
 // LEGACY_FINANCE_ACCOUNT_ID (opcional; sem ela, regra da conta
 // padrão/de sistema das integrações). Idempotente, exemplo nunca
 // migra como dado real, relatório com somas conferidas em JSON.
@@ -39,9 +39,9 @@ async function main() {
     `select * from ${table}`).all() as any[];
   src.close();
 
-  const dataDir = process.env.DOCEFLUXO_DB === "memory"
+  const dataDir = process.env.GESTCONFEITA_DB === "memory"
     ? undefined
-    : (process.env.DOCEFLUXO_DB_DIR
+    : (process.env.GESTCONFEITA_DB_DIR
       || join(process.cwd(), "data", "pglite"));
   const db = new Database(dataDir);
   try {

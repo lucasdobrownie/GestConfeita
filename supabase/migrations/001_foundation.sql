@@ -1,4 +1,4 @@
--- DoceFluxo Fase 1 · fundação multiempresa (sem login comercial ainda)
+-- GestConfeita Fase 1 · fundação multiempresa (sem login comercial ainda)
 -- gen_random_uuid() é nativo do PostgreSQL 13+ (sem pgcrypto; compatível com PGlite e Supabase)
 create schema if not exists app;
 

@@ -1,4 +1,4 @@
--- DoceFluxo Fase 6 · etapa 1 — base, configurações e geração de demandas
+-- GestConfeita Fase 6 · etapa 1 — base, configurações e geração de demandas
 -- (plano fase6 §2.2, §2.4, §3.1, §3.2, §4 etapa 1, §4.3).
 --
 -- Escopo desta etapa: configurações/calendário/capacidade, modelos de

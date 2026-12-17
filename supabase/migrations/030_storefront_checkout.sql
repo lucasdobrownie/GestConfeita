@@ -1,4 +1,4 @@
--- DoceFluxo Fase 9 · etapa 2 — carrinho, cotação, checkout e
+-- GestConfeita Fase 9 · etapa 2 — carrinho, cotação, checkout e
 -- conversão em encomenda (plano fase9 §2.3, §2.4, §2.6, §3.2–§3.6).
 --
 -- Escopo: cupons/resgates, cotações com token (hash), pedido da

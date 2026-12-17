@@ -1,4 +1,4 @@
--- DoceFluxo Fase 5 · etapa 3 — pagamentos, anexos, agenda, notificações
+-- GestConfeita Fase 5 · etapa 3 — pagamentos, anexos, agenda, notificações
 -- e mensagens (plano fase5 §2.6, §2.7, §2.9, §3.4, §3.6–§3.8,
 -- §4 etapa 3).
 --

@@ -429,7 +429,7 @@ export async function declareStorefrontPayment(
   await assertStorefrontRateLimit(db,
     await resolveStorefrontCompanyId(db, slug),
     "acompanhamento", { now, ip: opts?.ip ?? null,
-      contactHash: sha256(`docefluxo-loja-token:${token}`) });
+      contactHash: sha256(`gestconfeita-loja-token:${token}`) });
   type Outcome = { kind: "ok"; result: any }
     | { kind: "expired" };
   const outcome: Outcome = await db.asStorefrontServer(
@@ -515,7 +515,7 @@ export async function uploadStorefrontProof(
   await assertStorefrontRateLimit(db,
     await resolveStorefrontCompanyId(db, slug),
     "comprovante", { now, ip: opts?.ip ?? null,
-      contactHash: sha256(`docefluxo-loja-token:${token}`) });
+      contactHash: sha256(`gestconfeita-loja-token:${token}`) });
   let savedPath: string | null = null;
   try {
     type Outcome = { kind: "ok"; result: any }
@@ -617,7 +617,7 @@ export async function cancelStorefrontOrderByCustomer(
   await assertStorefrontRateLimit(db,
     await resolveStorefrontCompanyId(db, slug),
     "acompanhamento", { now, ip: opts?.ip ?? null,
-      contactHash: sha256(`docefluxo-loja-token:${token}`) });
+      contactHash: sha256(`gestconfeita-loja-token:${token}`) });
   return db.asStorefrontServer(async (tx) => {
     const { row, ctx } = await resolveTrackingTx(
       tx, slug, token, now);

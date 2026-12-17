@@ -1,4 +1,4 @@
--- DoceFluxo Fase 6 · etapa 4 — perdas, retrabalho, disposição de
+-- GestConfeita Fase 6 · etapa 4 — perdas, retrabalho, disposição de
 -- WIP, notificações internas e fechamento (plano fase6 §2.2, §2.3,
 -- §2.4, §3.8, §3.9, §3.10, §4 etapa 4).
 --

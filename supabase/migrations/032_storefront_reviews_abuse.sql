@@ -1,4 +1,4 @@
--- DoceFluxo Fase 9 · etapa 4 — avaliações, anti-abuso e
+-- GestConfeita Fase 9 · etapa 4 — avaliações, anti-abuso e
 -- fechamento (plano fase9 §2.5, §2.6, §3.5, etapa 4).
 --
 -- Avaliação só nasce de pedido da loja ENTREGUE, pelo token de

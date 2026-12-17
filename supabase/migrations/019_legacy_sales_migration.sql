@@ -1,4 +1,4 @@
--- DoceFluxo Fase 5 · etapa 4 — estoque transacional da venda +
+-- GestConfeita Fase 5 · etapa 4 — estoque transacional da venda +
 -- migração de clientes/encomendas/pagamentos antigos
 -- (plano fase5 §2.5, §2.8, §3.5, §4 etapa 4).
 --

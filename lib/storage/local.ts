@@ -15,7 +15,7 @@ export function validateImage(bytes: Uint8Array, declaredType: string): string {
   if (!real || real !== declaredType || !TYPES[real]) throw new ApiError(400, "foto_tipo_invalido", "Envie foto JPG, PNG ou WebP válida.");
   return real;
 }
-function root() { return resolve(process.env.DOCEFLUXO_STORAGE_DIR || join(process.cwd(), "storage-dev")); }
+function root() { return resolve(process.env.GESTCONFEITA_STORAGE_DIR || join(process.cwd(), "storage-dev")); }
 function saveImageFile(companyId: string, folder: string, ownerId: string, bytes: Uint8Array, mimeType: string): string {
   const ext = TYPES[mimeType];
   const name = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
