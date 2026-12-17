@@ -550,7 +550,11 @@ test("expiração tolerante, extend com teto e ensure idempotente",
     const future = new Date(Date.now() + 3600_000).toISOString();
     await mkReservation("corr-exp-ativa-00001", "ativa", past);
     await mkReservation("corr-exp-liberada-001", "liberada", past);
-    const first = await db.queryAs(viewerA,
+    // 2.8: viewer não expira (deriva na leitura); writer sim.
+    await assert.rejects(db.queryAs(viewerA,
+      `select app.expire_stock_reservations($1) result`, [A]),
+      /sem_acesso_a_empresa/);
+    const first = await db.queryAs(memberA,
       `select app.expire_stock_reservations($1) result`, [A]);
     assert.equal(Number((first.rows[0] as any).result.expired), 1);
     const second = await db.queryAs(memberA,

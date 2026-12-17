@@ -653,7 +653,9 @@ test("personalizado sem controle alerta; RLS e papéis do estoque", async () => 
 
   // Contrato: reserva parcial explícita direta também devolve falta.
   const direct = await reserveStock(db, member, {
-    sourceType: "encomenda",
+    // 2.8/A3: encomenda concreta exige existência; o contrato
+    // parcial direto usa o tipo sintético *_futura.
+    sourceType: "encomenda_futura",
     sourceId: "11111111-2222-4333-8444-555555555555",
     sourceKind: "teste", idempotencyKey: key("contrato-parcial"),
     allowPartial: true,

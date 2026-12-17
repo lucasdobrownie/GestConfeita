@@ -20,6 +20,11 @@
 // authenticator e column ACLs (F8), anon fora do schema app
 // (F9), login mínimo (app_server/app_job) sem grant de tabela,
 // memberships perigosas e dono dos objetos em app_owner.
+// 2.8 (047/048): member_release sem EXECUTE de ator, loja sem
+// helpers excedentes/cupom direto/resgate excedente/contador,
+// next_* removidas e alocadores sem EXECUTE de aplicação —
+// regressão em qualquer um reprova. Helper de identidade
+// lendo GUC app.* já reprova acima (043).
 // A1 (045): authenticated sem SELECT (tabela ou coluna) em
 // nenhuma coluna sensível da lista fechada abaixo e as 37
 // views *_operational do conjunto íntegras (security_barrier,
@@ -462,6 +467,110 @@ export async function collectInventory(client) {
     [A1_OPERATIONAL_VIEWS],
   );
 
+  // 2.8 (047/048): fotografia dos fechamentos novos. Objeto
+  // ausente vira linha (falha na trava), não erro de coleta.
+  const roleExists = (r) => roles.some((x) => x.rolname === r);
+  const fnExecute = await q(
+    `select s.sig, s.role,
+       (f.oid is not null) as fn_exists,
+       case when f.oid is null or not s.role_exists then false
+            else has_function_privilege(s.role, f.oid, 'EXECUTE')
+       end as can_execute
+     from (values
+       ('app.member_release(uuid,text)','authenticated'),
+       ('app.member_release(uuid,text)','storefront_server'),
+       ('app.can_read_personal(uuid)','storefront_server'),
+       ('app.can_read_commercial(uuid)','storefront_server'),
+       ('app.can_write_financial(uuid)','storefront_server'),
+       ('app.financial_period_locked(uuid,date)','storefront_server'),
+       ('app.financial_category_compatible(uuid,uuid,text[])',
+        'storefront_server'),
+       ('app.company_timezone(uuid)','storefront_server'),
+       ('app.next_sales_document_number(uuid,text,int)',
+        'authenticated'),
+       ('app.next_sales_document_number(uuid,text,int)',
+        'storefront_server'),
+       ('app.next_production_order_number(uuid,int)',
+        'authenticated'),
+       ('app.allocate_document_number(uuid,text,int)',
+        'authenticated'),
+       ('app.allocate_document_number(uuid,text,int)',
+        'storefront_server'),
+       ('app.allocate_production_number(uuid,int)',
+        'authenticated'),
+       ('app.allocate_production_number(uuid,int)',
+        'storefront_server'),
+       ('app.storefront_evaluate_coupon(uuid,text,text)',
+        'storefront_server'),
+       ('app.storefront_evaluate_coupon(uuid,text,text)',
+        'authenticated')
+     ) as v(sig, role)
+     cross join lateral (select v.sig, v.role,
+       exists (select 1 from pg_roles r where r.rolname = v.role)
+         as role_exists) s
+     left join lateral (
+       select p.oid from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'app'
+         and ('app.' || p.proname || '(' || coalesce((
+                select string_agg(format_type(t, null), ','
+                                  order by ord)
+                from unnest(p.proargtypes) with ordinality u(t, ord)
+              ), '') || ')') = s.sig
+       limit 1) f on true`,
+  );
+  const counterGrants = await q(
+    `select c.relname as tbl, r.rolname as role,
+       has_table_privilege(r.rolname, c.oid, 'SELECT') as sel,
+       has_table_privilege(r.rolname, c.oid, 'INSERT') as ins,
+       has_table_privilege(r.rolname, c.oid, 'UPDATE') as upd,
+       has_table_privilege(r.rolname, c.oid, 'DELETE') as del
+     from pg_class c
+     join pg_namespace n on n.oid = c.relnamespace
+     cross join pg_roles r
+     where n.nspname = 'public'
+       and c.relname in ('sales_document_counters',
+                         'production_order_counters',
+                         'purchase_order_counters')
+       and r.rolname in ('anon','authenticated',
+                         'storefront_server','service_role',
+                         'authenticator','app_server','app_job')`,
+  );
+  const couponLoja = roleExists("storefront_server")
+    ? await one(
+        `select
+           has_table_privilege('storefront_server',
+             'public.storefront_coupons', 'SELECT') as coupon_select,
+           exists (select 1 from pg_policy p
+                   join pg_class c on c.oid = p.polrelid
+                   join pg_namespace n on n.oid = c.relnamespace
+                   where n.nspname = 'public'
+                     and c.relname = 'storefront_coupons'
+                     and p.polname =
+                       'storefront_coupons_storefront_server')
+             as coupon_policy,
+           (select count(*)::int from pg_attribute at
+            join pg_class c on c.oid = at.attrelid
+            join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = 'public'
+              and c.relname = 'storefront_coupon_redemptions'
+              and at.attnum > 0 and not at.attisdropped
+              and at.attname not in ('id','company_id',
+                'storefront_order_id','sales_order_id','status')
+              and has_column_privilege('storefront_server',
+                    c.oid, at.attname, 'SELECT'))
+             as redemption_excess_columns`,
+      )
+    : null;
+  // Helper GUC: nenhuma função de app lê app.user_id/company_id/
+  // actor_kind (identidade é claims desde a 043).
+  const gucHelpers = await q(
+    `select p.proname as fn
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'app'
+       and p.prosrc ~ 'app\\.(user_id|company_id|actor_kind)'`,
+  );
+
   return {
     settings,
     roles,
@@ -480,6 +589,8 @@ export async function collectInventory(client) {
     identityHelpers,
     bootstrapExecute,
     a1: { sensitive: a1Sensitive, views: a1Views },
+    subetapa28: { fnExecute, counterGrants, couponLoja,
+                  gucHelpers },
     maintainChecked: maintain,
   };
 }
@@ -757,6 +868,59 @@ export function evaluateGate(inv) {
     }
   }
 
+  // 2.8 (047/048): regressões dos fechamentos novos.
+  const s28 = inv.subetapa28;
+  if (s28) {
+    for (const f of s28.fnExecute ?? []) {
+      const mustNot = !f.sig.startsWith(
+        "app.storefront_evaluate_coupon")
+        || f.role === "authenticated";
+      if (f.sig.startsWith("app.next_") && f.fn_exists) {
+        failures.push(
+          `${f.sig} voltou a existir (048: contador ` +
+            "internalizado, sem função next_*)");
+      } else if (mustNot && f.can_execute) {
+        failures.push(
+          `${f.role} executa ${f.sig} (047/048: fechado)`);
+      }
+      if (f.sig.startsWith("app.storefront_evaluate_coupon")
+          && f.role === "storefront_server"
+          && (!f.fn_exists || !f.can_execute)) {
+        failures.push(
+          "loja sem EXECUTE em app.storefront_evaluate_coupon " +
+            "(047: avaliação de cupom é por função)");
+      }
+    }
+    for (const g of s28.counterGrants ?? []) {
+      if (g.sel || g.ins || g.upd || g.del) {
+        failures.push(
+          `${g.role} tem grant em public.${g.tbl} ` +
+            "(048: contador sem grant de aplicação)");
+      }
+    }
+    if (s28.couponLoja?.coupon_select) {
+      failures.push(
+        "loja lê public.storefront_coupons direto " +
+          "(047: cupom só por storefront_evaluate_coupon)");
+    }
+    if (s28.couponLoja?.coupon_policy) {
+      failures.push(
+        "policy storefront_coupons_storefront_server presente " +
+          "(047: leitura de cupom da loja removida)");
+    }
+    if ((s28.couponLoja?.redemption_excess_columns ?? 0) > 0) {
+      failures.push(
+        `loja lê ${s28.couponLoja.redemption_excess_columns} ` +
+          "coluna(s) excedente(s) de resgate de cupom (047: só " +
+          "id/company/storefront_order/sales_order/status)");
+    }
+    for (const h of s28.gucHelpers ?? []) {
+      failures.push(
+        `função app.${h.fn} lê GUC forjável app.* ` +
+          "(043/2.8: identidade só de claims)");
+    }
+  }
+
   return { failures, warnings };
 }
 
@@ -832,6 +996,21 @@ export function formatInventory(inv, label) {
         `${sensOpen}/${inv.a1.sensitive.length} coluna(s); ` +
         `views operacionais íntegras ` +
         `${viewsOk}/${inv.a1.views.length}`,
+    );
+  }
+  if (inv.subetapa28) {
+    const open = (inv.subetapa28.fnExecute ?? []).filter(
+      (f) => f.can_execute
+        && (!f.sig.startsWith("app.storefront_evaluate_coupon")
+            || f.role === "authenticated")).length;
+    const counters = (inv.subetapa28.counterGrants ?? []).filter(
+      (g) => g.sel || g.ins || g.upd || g.del).length;
+    lines.push(
+      `  2.8 (047/048): EXECUTE fechado aberto em ${open} ` +
+        `par(es), grants de contador ${counters}, loja lê ` +
+        `cupom=${inv.subetapa28.couponLoja?.coupon_select ?? "?"}, ` +
+        "helpers GUC=" +
+        `${(inv.subetapa28.gucHelpers ?? []).length}`,
     );
   }
   return lines.join("\n");

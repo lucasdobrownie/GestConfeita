@@ -542,15 +542,8 @@ async function migrateOrderRow(
       const scheduledAt = parseLegacyDate(payload.deliveryAt,
         settings.timezone);
       const year = yearInTimezone(createdAt, settings.timezone);
-      const numberRow = (await tx.query(
-        `insert into public.sales_document_counters(
-           company_id, document_kind, year, next_number)
-         values ($1,'encomenda',$2,2)
-         on conflict (company_id, document_kind, year)
-         do update set next_number =
-           public.sales_document_counters.next_number + 1
-         returning next_number - 1 as number`,
-        [ctx.companyId, year])).rows[0] as any;
+      // Numeração internalizada (2.8/048): trigger aloca no
+      // ano histórico informado; contador sem grant direto.
       const customer = (await tx.query(
         `select c.name, cc.kind, cc.normalized_value, cc.can_message
          from public.customers_operational c
@@ -600,7 +593,7 @@ async function migrateOrderRow(
            $27)
          returning id`,
         [ctx.companyId, customerId, intermediate,
-          Number(numberRow.number), year, fulfillment,
+          null, year, fulfillment,
           scheduledAt?.toISOString() ?? null,
           JSON.stringify({
             customerId, name: customer?.name ?? null,

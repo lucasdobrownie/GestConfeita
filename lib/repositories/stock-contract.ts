@@ -105,9 +105,19 @@ async function advisoryLock(tx: Tx, key: string) {
 }
 
 /** Expira reservas vencidas antes de calcular disponibilidade. */
-async function expireDueTx(tx: Tx, ctx: Ctx) {
+async function expireDueTx(tx: Tx, ctx: Ctx): Promise<boolean> {
+  // 2.8: viewer não expira (função é writer/loja/bootstrap);
+  // a leitura dele deriva o vencido sem escrever. Writer e
+  // loja expiram de verdade antes de calcular.
+  if (ctx.actorKind !== "loja") {
+    const row = (await tx.query(
+      `select app.actor_role($1) as role`, [ctx.companyId]))
+      .rows[0] as any;
+    if (row?.role === "viewer") return false;
+  }
   await tx.query(`select app.expire_stock_reservations($1)`,
     [ctx.companyId]);
+  return true;
 }
 
 async function loadItemsTx(
@@ -150,10 +160,23 @@ async function loadItemsTx(
   // já foram expiradas por expireDueTx antes desta leitura.
   const lotRows = (await tx.query(
     `select l.*, coalesce(b.qty_on_hand, 0) as qty_on_hand,
-            coalesce(b.qty_reserved, 0) as qty_reserved
+            greatest(coalesce(b.qty_reserved, 0)
+              - coalesce(exp.qty, 0), 0) as qty_reserved
      from public.stock_lots_operational l
      left join public.stock_lot_balances_operational b
        on b.company_id = l.company_id and b.lot_id = l.id
+     left join (
+       -- Reserva ativa vencida ainda não expirada (leitura de
+       -- viewer não escreve): não segura disponibilidade.
+       select rl.lot_id,
+              sum(rl.qty_reserved - rl.qty_consumed) as qty
+       from public.stock_reservation_lines rl
+       join public.stock_reservations r
+         on r.company_id = rl.company_id
+        and r.id = rl.reservation_id
+       where rl.company_id = $1 and r.status = 'ativa'
+         and r.expires_at is not null and r.expires_at <= now()
+       group by rl.lot_id) exp on exp.lot_id = l.id
      where l.company_id = $1 and l.stock_item_id = any($2::uuid[])`,
     [ctx.companyId, itemIds])).rows as any[];
   const today = dateOf(new Date());
@@ -298,9 +321,14 @@ export async function getStockReservation(
 ) {
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
-    await expireDueTx(tx, ctx);
+    const expired = await expireDueTx(tx, ctx);
     const detail = await reservationDetailTx(tx, ctx, reservationId);
     if (!detail) throw new ApiError(404, "nao_encontrado");
+    if (!expired && detail.status === "ativa" && detail.expiresAt
+        && new Date(detail.expiresAt).getTime() <= Date.now()) {
+      // Viewer: vencido derivado na leitura, sem escrever.
+      return { ...detail, status: "expirada" };
+    }
     return detail;
   });
 }

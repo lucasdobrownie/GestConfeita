@@ -804,7 +804,80 @@ export async function verifyStockBalances(db: Database, ctx: Ctx) {
          from public.stock_movement_lines_operational where company_id = $1
          group by lot_id
        ) a on a.lot_id = b.lot_id
-       where b.company_id = $1`,
+       where b.company_id = $1
+       union all
+       select a.lot_id, 0, a.qty
+       from (
+         select lot_id, sum(qty_delta) as qty
+         from public.stock_movement_lines_operational where company_id = $1
+         group by lot_id
+       ) a
+       where not exists (
+         select 1 from public.stock_lot_balances b
+         where b.company_id = $1 and b.lot_id = a.lot_id)`,
+      [ctx.companyId])).rows as any[];
+    // 2.8: reservado conferido contra reservas ativas não
+    // vencidas (item e lote), incluindo saldo ausente.
+    const reservedRows = (await tx.query(
+      `select 'item' as scope, rl.stock_item_id, rl.location_id,
+              null::uuid as lot_id,
+              sum(rl.qty_reserved - rl.qty_consumed) as expected,
+              coalesce(b.qty_reserved, 0) as actual,
+              (b.stock_item_id is not null) as balance_exists
+       from public.stock_reservation_lines rl
+       join public.stock_reservations r
+         on r.company_id = rl.company_id and r.id = rl.reservation_id
+       left join public.stock_item_balances_operational b
+         on b.company_id = rl.company_id
+        and b.stock_item_id = rl.stock_item_id
+        and b.location_id = rl.location_id
+       where rl.company_id = $1 and r.status = 'ativa'
+         and (r.expires_at is null or r.expires_at > now())
+       group by rl.stock_item_id, rl.location_id,
+                b.qty_reserved, b.stock_item_id
+       union all
+       select 'lote', rl.stock_item_id, rl.location_id, rl.lot_id,
+              sum(rl.qty_reserved - rl.qty_consumed),
+              coalesce(b.qty_reserved, 0),
+              (b.lot_id is not null)
+       from public.stock_reservation_lines rl
+       join public.stock_reservations r
+         on r.company_id = rl.company_id and r.id = rl.reservation_id
+       left join public.stock_lot_balances b
+         on b.company_id = rl.company_id and b.lot_id = rl.lot_id
+       where rl.company_id = $1 and r.status = 'ativa'
+         and (r.expires_at is null or r.expires_at > now())
+       group by rl.stock_item_id, rl.location_id, rl.lot_id,
+                b.qty_reserved, b.lot_id
+       union all
+       select 'item', b.stock_item_id, b.location_id, null,
+              0, b.qty_reserved, true
+       from public.stock_item_balances_operational b
+       where b.company_id = $1 and b.qty_reserved <> 0
+         and not exists (
+           select 1 from public.stock_reservation_lines rl
+           join public.stock_reservations r
+             on r.company_id = rl.company_id
+            and r.id = rl.reservation_id
+           where rl.company_id = b.company_id
+             and rl.stock_item_id = b.stock_item_id
+             and rl.location_id = b.location_id
+             and r.status = 'ativa'
+             and (r.expires_at is null or r.expires_at > now()))
+       union all
+       select 'lote', b.stock_item_id, b.location_id, b.lot_id,
+              0, b.qty_reserved, true
+       from public.stock_lot_balances b
+       where b.company_id = $1 and b.qty_reserved <> 0
+         and not exists (
+           select 1 from public.stock_reservation_lines rl
+           join public.stock_reservations r
+             on r.company_id = rl.company_id
+            and r.id = rl.reservation_id
+           where rl.company_id = b.company_id
+             and rl.lot_id = b.lot_id
+             and r.status = 'ativa'
+             and (r.expires_at is null or r.expires_at > now()))`,
       [ctx.companyId])).rows as any[];
     const mismatches: any[] = [];
     for (const r of itemRows) {
@@ -820,6 +893,16 @@ export async function verifyStockBalances(db: Database, ctx: Ctx) {
       if (dec(r.qty_on_hand).cmp(r.ledger_qty) !== 0) {
         mismatches.push({ scope: "lote", lotId: r.lot_id,
           qtyOnHand: num(r.qty_on_hand), ledgerQty: num(r.ledger_qty) });
+      }
+    }
+    for (const r of reservedRows) {
+      if (dec(r.actual).cmp(r.expected) !== 0
+          || (!r.balance_exists && dec(r.expected).isPositive())) {
+        mismatches.push({ scope: r.scope, kind: "reservado",
+          stockItemId: r.stock_item_id, locationId: r.location_id,
+          lotId: r.lot_id, qtyReserved: num(r.actual),
+          expectedReserved: num(r.expected),
+          balanceExists: r.balance_exists });
       }
     }
     return { ok: mismatches.length === 0, mismatches,

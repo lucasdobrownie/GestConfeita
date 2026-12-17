@@ -398,7 +398,7 @@ test("046: escrita legítima escopada continua funcionando",
            approval_channel,subtotal_amount,total_amount,
            order_number,order_year)
          values ($1,$2,'encomenda','confirmado','loja','loja',
-                 200,200,4604,2026) returning id`,
+                 200,200,null,2026) returning id`,
         [A, customer.id])).rows[0];
       await tx.query(
         `insert into public.sales_order_items(

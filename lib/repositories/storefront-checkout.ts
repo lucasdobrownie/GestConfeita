@@ -541,10 +541,15 @@ async function evaluateCouponTx(
     await tx.query(
       `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
       [`gestconfeita:cupom:${store.companyId}:${code}`]);
+  // 2.8: cupom só pela função de avaliação escopada à loja
+  // (código exato, retorno mínimo + contagens); a loja não lê
+  // storefront_coupons nem varre resgates direto.
   const coupon = (await tx.query(
-    `select * from public.storefront_coupons
-     where company_id = $1 and code = $2 and deleted_at is null`,
-    [store.companyId, code])).rows[0] as any;
+    `select * from app.storefront_evaluate_coupon($1, $2, $3)`,
+    [store.companyId, code,
+      input.normalizedWhatsapp
+        ? contactHashOf(input.normalizedWhatsapp) : null]))
+    .rows[0] as any;
   const invalid = (message: string): CouponEvaluation =>
     ({ ...empty, code, issue: { code: "cupom_invalido", message } });
   if (!coupon) return invalid(generic);
@@ -576,18 +581,10 @@ async function evaluateCouponTx(
   }, eligible, input.deliveryFeeCents);
   if (discount.discountCents + discount.shippingDiscountCents <= 0)
     return invalid(generic);
-  // Limites contam reservado + consumido (uso liberado não conta).
-  const counts = (await tx.query(
-    `select
-       count(*) filter (where status in ('reservado','consumido'))
-         as total,
-       count(*) filter (where status in ('reservado','consumido')
-         and contact_hash = $3) as by_contact
-     from public.storefront_coupon_redemptions
-     where company_id = $1 and coupon_id = $2`,
-    [store.companyId, coupon.id,
-      input.normalizedWhatsapp
-        ? contactHashOf(input.normalizedWhatsapp) : ""])).rows[0] as any;
+  // Limites contam reservado + consumido (uso liberado não
+  // conta): contagens vêm da função de avaliação.
+  const counts = { total: coupon.uses_total,
+    by_contact: coupon.uses_by_contact };
   if (coupon.max_uses_total !== null
       && Number(counts.total) >= Number(coupon.max_uses_total))
     return invalid(generic);
@@ -1354,17 +1351,8 @@ export async function listStorefrontWindows(
 }
 
 // ---------------------------------------------------------- checkout
-async function nextOrderNumberTx(
-  tx: Tx, companyId: string, year: number,
-): Promise<number> {
-  // Numeração pela função definer (Etapa 1): a loja não escreve
-  // direto na tabela de contadores.
-  const row = (await tx.query(
-    `select app.next_sales_document_number($1, 'encomenda', $2)
-       as number`,
-    [companyId, year])).rows[0] as any;
-  return Number(row.number);
-}
+// Numeração internalizada (2.8/048): trigger aloca na
+// inserção da encomenda; código passa número nulo + ano.
 
 function checkoutPayloadHash(
   store: StoreContext, input: StorefrontCheckoutInput,
@@ -1672,8 +1660,6 @@ export async function checkoutStorefrontOrder(
               .deposit_payment_deadline_minutes) * 60_000)
       : null;
     const year = yearInTimezone(now, store.timezone);
-    const orderNumber = await nextOrderNumberTx(
-      tx, store.companyId, year);
     const hasStockControl = q.lines.some((l) =>
       l.saleMode === "pronta_entrega"
       || l.addons.some((a) => a.linkedStockItemId));
@@ -1695,7 +1681,7 @@ export async function checkoutStorefrontOrder(
                $16,0,'valor',$17,$17,$18,$19,$20,$21,$22,$23,$24,$25)
        returning id`,
       [store.companyId, customer.id, initial.orderStatus,
-        orderNumber, year, store.timezone, now.toISOString(),
+        null, year, store.timezone, now.toISOString(),
         fulfillment, q.window.startAt, q.window.endAt, addressId,
         JSON.stringify({
           customerId: customer.id,

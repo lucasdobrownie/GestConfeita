@@ -781,15 +781,8 @@ async function buildChecklistTx(
   };
 }
 
-async function nextOrderNumberTx(
-  tx: Tx, ctx: Ctx, year: number,
-): Promise<number> {
-  // Numeração pela função definer (Etapa 1).
-  const row = (await tx.query(
-    `select app.next_production_order_number($1, $2) as number`,
-    [ctx.companyId, year])).rows[0] as any;
-  return Number(row.number);
-}
+// Numeração internalizada (2.8/048): trigger aloca na
+// inserção da ordem; código passa número nulo + ano.
 
 export async function createProductionOrdersTx(
   tx: Tx, ctx: Ctx, input: ProductionOrderCreateInput,
@@ -1009,7 +1002,7 @@ export async function createProductionOrdersTx(
           : checklist.steps.reduce(
             (sum, s) => sum + (s.estimatedPassiveMinutes ?? 0), 0),
       };
-    const orderNumber = await nextOrderNumberTx(tx, ctx, year);
+    
     const order = (await tx.query(
       `insert into public.production_orders(
          company_id, order_number, order_year, kind, mode, status,
@@ -1033,7 +1026,7 @@ export async function createProductionOrdersTx(
          $30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,
          $44,$45,$46,$47,$48,$49,$49)
        returning *`,
-      [ctx.companyId, orderNumber, year,
+      [ctx.companyId, null, year,
         parts.length > 1 ? "agrupada" : "encomenda",
         representative.mode, status, representative.name_snapshot,
         representative.variant_name_snapshot,
@@ -1134,7 +1127,7 @@ export async function createProductionOrdersTx(
         },
       });
     await audit(tx, ctx, "create", "production_orders", order.id, {
-      label: `PRO-${year}-${String(orderNumber).padStart(4, "0")}`,
+      label: `PRO-${order.order_year}-${String(order.order_number).padStart(4, "0")}`,
       kind: parts.length > 1 ? "agrupada" : "encomenda",
       qtyPlanned: Number(plan.qtyPlanned),
       surplusQty: Number(plan.surplusQty),
@@ -2940,7 +2933,7 @@ export async function createProductionManualOrder(
         laborMinutes: num(option.labor_minutes),
       });
       const year = yearInTimezone(now, timezone);
-      const orderNumber = await nextOrderNumberTx(tx, ctx, year);
+      
       const todayKey = dateKeyInTimezone(now, timezone);
       const initialStatus = diffDateKeys(todayKey, plannedDate) > 0
         ? "planejada" : "pronta_para_iniciar";
@@ -2966,7 +2959,7 @@ export async function createProductionManualOrder(
            $23,$24,1,1,$25,$26,$27,10,$28,$29,$30,$31,$32,$33,$34,
            $35,$36,$37,$38,$39,$39)
          returning *`,
-        [ctx.companyId, orderNumber, year, initialStatus,
+        [ctx.companyId, null, year, initialStatus,
           option.product_name, option.variant_name,
           option.flavor_name, option.size_label,
           option.product_description, input.notes ?? null,
@@ -3046,7 +3039,7 @@ export async function createProductionManualOrder(
           },
         });
       await audit(tx, ctx, "create", "production_orders", order.id, {
-        label: `PRO-${year}-${String(orderNumber).padStart(4, "0")}`,
+        label: `PRO-${order.order_year}-${String(order.order_number).padStart(4, "0")}`,
         kind: "manual_estoque", qtyPlanned: Number(plan.qtyPlanned),
       });
       const detail = await orderDetailTx(

@@ -240,15 +240,8 @@ export async function materialConsumedNetTx(
   return qty.isPositive() ? qty : Dec.zero();
 }
 
-async function nextOrderNumberTx(
-  tx: Tx, ctx: Ctx, year: number,
-): Promise<number> {
-  // Numeração pela função definer (Etapa 1).
-  const row = (await tx.query(
-    `select app.next_production_order_number($1, $2) as number`,
-    [ctx.companyId, year])).rows[0] as any;
-  return Number(row.number);
-}
+// Numeração internalizada (2.8/048): trigger aloca na
+// inserção da ordem; código passa número nulo + ano.
 
 /**
  * Ordem filha de retrabalho / fornada complementar / aproveitamento
@@ -315,7 +308,7 @@ export async function createChildProductionOrderTx(
       * Number(qty.toString())
       / Number(demand.qty_required));
   const year = yearInTimezone(input.now, input.timezone);
-  const orderNumber = await nextOrderNumberTx(tx, ctx, year);
+  
   const hash = hashPayload({
     parentOrderId: parentOrder.id, demandId: demand.id,
     qty: qty.toString(), kind: input.kind, mode: input.mode,
@@ -344,7 +337,7 @@ export async function createChildProductionOrderTx(
        'exato',1,1,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,
        $35,$36,$37,$37,$38,$39,$39)
      returning *`,
-    [ctx.companyId, orderNumber, year, input.kind, input.mode,
+    [ctx.companyId, null, year, input.kind, input.mode,
       initialStatus, demand.name_snapshot,
       demand.variant_name_snapshot, demand.flavor_name_snapshot,
       demand.size_label_snapshot, demand.description_snapshot,

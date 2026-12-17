@@ -662,16 +662,9 @@ function requireEmittable(built: BuiltDocument, input: SalesOrderInput) {
 }
 
 // ------------------------------------------------------------ persistência
-async function nextNumberTx(
-  tx: Tx, ctx: Ctx, kind: "orcamento" | "encomenda", year: number,
-): Promise<number> {
-  // Numeração pela função definer (Etapa 1): contador não é
-  // escrito direto pelo papel da aplicação.
-  const row = (await tx.query(
-    `select app.next_sales_document_number($1, $2, $3) as number`,
-    [ctx.companyId, kind, year])).rows[0] as any;
-  return Number(row.number);
-}
+// Numeração internalizada (2.8/048): o trigger do banco aloca
+// na emissão; o código passa número nulo e o ano no fuso da
+// empresa. Nenhuma função next_* chamável existe mais.
 
 export async function insertEventTx(
   tx: Tx, ctx: Ctx, orderId: string, eventType: string,
@@ -1396,8 +1389,6 @@ export async function createSalesOrder(
         terms: input.terms?.trim() || built.settings.quoteTerms,
       });
       const year = yearInTimezone(now, built.settings.timezone);
-      const orderNumber = quick
-        ? await nextNumberTx(tx, ctx, "encomenda", year) : null;
       const hasStockControl = built.items.some(
         (i) => i.stockConsumptionMode !== "sem_controle");
       const keys = Object.keys(cols);
@@ -1413,7 +1404,7 @@ export async function createSalesOrder(
         [ctx.companyId, quick ? "encomenda" : "orcamento",
           quick ? "aguardando_sinal" : "orcamento_rascunho",
           quick ? "pedido_rapido" : "orcamento",
-          orderNumber, quick ? year : null,
+          null, quick ? year : null,
           input.validityDays ?? null,
           quick ? built.settings.timezone : null,
           quick && hasStockControl ? "nao_reservado" : "nao_aplicavel",
@@ -1860,13 +1851,12 @@ export async function transitionSalesOrder(
         const validityDays = before.validity_days_snapshot
           ?? settings.quoteValidityDays;
         const year = yearInTimezone(now, settings.timezone);
-        const quoteNumber = await nextNumberTx(tx, ctx, "orcamento", year);
         const cols = documentColumns(docInput, built, {
           freezeSnapshot: true,
           terms: before.terms_snapshot ?? settings.quoteTerms,
         });
         for (const [k, v] of Object.entries(cols)) set(`${k}=?`, v);
-        set("quote_number=?", quoteNumber);
+        set("quote_number=null");
         set("quote_year=?", year);
         set("quote_revision=1");
         set("issued_at=?", now.toISOString());
@@ -1930,13 +1920,12 @@ export async function transitionSalesOrder(
           { blockAnonymized: false });
         const tz = before.timezone_snapshot ?? settings.timezone;
         const year = yearInTimezone(now, tz);
-        const orderNumber = await nextNumberTx(tx, ctx, "encomenda", year);
         existingItems = await itemsOfTx(tx, ctx, id);
         const hasStockControl = existingItems.some(
           (i) => i.stock_consumption_mode !== "sem_controle");
         set("document_kind='encomenda'");
         set("status='aguardando_sinal'");
-        set("order_number=?", orderNumber);
+        set("order_number=null");
         set("order_year=?", year);
         set("approved_at=?", now.toISOString());
         set("approved_by=?", ctx.userId);

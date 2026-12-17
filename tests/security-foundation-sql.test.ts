@@ -254,54 +254,65 @@ test("companies: status/slug só owner; admin altera nome; tudo auditado",
     assert.equal((names.rows[0] as any).display_name, "Dona A");
   });
 
-test("contadores: sem valor arbitrário, sem voltar, sem apagar",
+test("contadores internalizados: sem grant, sem next_*, trigger numera",
   async () => {
+    // 2.8/048: tabela contador sem grant de aplicação e
+    // funções next_* removidas — ninguém queima número sem
+    // emitir documento.
+    for (const tbl of ["sales_document_counters",
+                       "production_order_counters",
+                       "purchase_order_counters"]) {
+      await assert.rejects(db.queryAs(memberA,
+        `select * from public.${tbl}`), /permission denied/);
+      await assert.rejects(db.queryAs(ownerA,
+        `delete from public.${tbl} where company_id=$1`, [A]),
+        /permission denied/);
+    }
     await assert.rejects(db.queryAs(memberA,
       `insert into public.sales_document_counters(
          company_id,document_kind,year,next_number)
-       values ($1,'encomenda',2026,100)`, [A]),
-      /contador_invalido/);
-    const first = await db.queryAs(memberA,
-      `insert into public.sales_document_counters(
-         company_id,document_kind,year,next_number)
-       values ($1,'encomenda',2026,2)
-       on conflict (company_id,document_kind,year)
-       do update set next_number =
-         public.sales_document_counters.next_number + 1
-       returning next_number - 1 as number`, [A]);
-    assert.equal(Number((first.rows[0] as any).number), 1);
-    await assert.rejects(db.queryAs(memberA,
-      `update public.sales_document_counters set next_number=999
-        where company_id=$1`, [A]), /contador_invalido/);
-    await assert.rejects(db.queryAs(ownerA,
-      `delete from public.sales_document_counters
-        where company_id=$1`, [A]), /permission denied/);
-    // Função definer: membro e loja escopada sim; viewer e
-    // loja de outra empresa, não.
-    const viaFn = await db.queryAs(memberA,
-      `select app.next_sales_document_number($1,'encomenda',2026)
-         as number`, [A]);
-    assert.equal(Number((viaFn.rows[0] as any).number), 2);
-    await assert.rejects(db.queryAs(viewerA,
-      `select app.next_sales_document_number($1,'orcamento',2026)`,
-      [A]), /sem_acesso_a_empresa/);
-    const viaLoja = await db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
-      tx.query(
-        `select app.next_sales_document_number($1,'encomenda',2026)
-           as number`, [A]));
-    assert.equal(Number((viaLoja.rows[0] as any).number), 3);
-    await assert.rejects(db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
-      tx.query(
-        `select app.next_sales_document_number($1,'encomenda',2026)`,
-        [B])), /sem_acesso_a_empresa/);
-    // Produção e compras idem.
-    await assert.rejects(db.queryAs(memberA,
-      `insert into public.production_order_counters(
-         company_id,year,next_number) values ($1,2026,50)`, [A]),
-      /contador_invalido/);
-    await assert.rejects(db.queryAs(ownerA,
-      `select * from public.purchase_order_counters`),
+       values ($1,'encomenda',2026,2)`, [A]),
       /permission denied/);
+    await assert.rejects(db.queryAs(memberA,
+      `select app.next_sales_document_number($1,'encomenda',2026)`,
+      [A]), /does not exist|permission denied/);
+    await assert.rejects(db.queryAs(memberA,
+      `select app.next_production_order_number($1,2026)`, [A]),
+      /does not exist|permission denied/);
+    // Emissão aloca na sequência (member e loja), explícito e
+    // rascunho numerado são rejeitados.
+    const mk = async (uid: string) => (await db.queryAs(uid,
+      `insert into public.sales_orders(
+         company_id,customer_id,document_kind,status,origin,
+         order_number,order_year,total_amount)
+       values ($1,$2,'encomenda','confirmado','pedido_rapido',
+               null,2026,0) returning order_number`,
+      [A, customerA])).rows[0] as any;
+    assert.equal(Number((await mk(memberA)).order_number), 1);
+    const viaLoja = await db.asStorefrontServer(
+      sealStorefrontScope(A, null), (tx) => tx.query(
+        `insert into public.sales_orders(
+           company_id,customer_id,document_kind,status,origin,
+           approval_channel,order_number,order_year,total_amount)
+         values ($1,$2,'encomenda','confirmado','loja','loja',
+                 null,2026,0) returning order_number`,
+        [A, customerA]));
+    assert.equal(
+      Number((viaLoja.rows[0] as any).order_number), 2);
+    await assert.rejects(db.queryAs(memberA,
+      `insert into public.sales_orders(
+         company_id,customer_id,document_kind,status,origin,
+         order_number,order_year,total_amount)
+       values ($1,$2,'encomenda','confirmado','pedido_rapido',
+               999,2026,0)`, [A, customerA]),
+      /numero_explicito/);
+    await assert.rejects(db.queryAs(memberA,
+      `insert into public.sales_orders(
+         company_id,customer_id,document_kind,status,origin,
+         quote_number,quote_year,total_amount)
+       values ($1,$2,'orcamento','orcamento_rascunho','orcamento',
+               7,2026,0)`, [A, customerA]),
+      /rascunho_numerado/);
   });
 
 test("grants/EXECUTE: catálogo fechado para anon, PUBLIC e loja",
@@ -507,10 +518,17 @@ test("estoque: reserva não passa do disponível do lote",
         qty_reserved,average_unit_cost,total_value)
       values ('${A}','${item.id}','${location.id}',100,0,1,100);
     `);
+    // 2.8/A3: origem encomenda precisa existir de verdade.
+    const order = (await admin(
+      `insert into public.sales_orders(
+         company_id,customer_id,document_kind,status,
+         subtotal_amount,total_amount,order_number,order_year)
+       values ($1,$2,'encomenda','confirmado',0,0,9101,2026)
+       returning id`, [A, customerA]))[0];
     const payload = (qty: number, key: string) => JSON.stringify({
       companyId: A, idempotencyKey: key,
       payloadHash: "a".repeat(64), sourceType: "encomenda",
-      sourceId: customerA, sourceKind: "produtos",
+      sourceId: order.id, sourceKind: "produtos",
       lines: [{ stockItemId: item.id, lotId: lot.id,
                 locationId: location.id, qtyReserved: qty }],
     });
