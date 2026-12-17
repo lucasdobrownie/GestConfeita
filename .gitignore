@@ -1,0 +1,27 @@
+# Dependências e build
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# Ambiente e segredos — nunca versionar valores reais
+.env
+.env.*
+!.env.example
+
+# Banco e arquivos locais de desenvolvimento
+data/
+storage-dev/
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs e temporários
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+*.tmp
+coverage/
