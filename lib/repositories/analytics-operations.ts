@@ -219,7 +219,7 @@ export async function operationsAnalytics(
   // Contagem de títulos vencidos para a fila de atenção (o
   // valor vem do getFinanceReport; aqui só a contagem).
   let overdueTitles = { receber: 0, pagar: 0 };
-  await db.asUser(ctx.userId, async (tx) => {
+  await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const q = async (sql: string, params: unknown[] = []) =>
       (await tx.query(sql, params)).rows as any[];
     if (financial) {

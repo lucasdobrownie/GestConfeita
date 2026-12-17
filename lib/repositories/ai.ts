@@ -192,7 +192,7 @@ function settingsView(context: AiContext) {
 
 export async function getAiSettings(db: Database, ctx: Ctx) {
   try {
-    return await db.asUser(ctx.userId, async (tx) =>
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       settingsView(await contextTx(tx, ctx)));
   } catch (e) { mapDbError(e); }
 }
@@ -205,7 +205,7 @@ export async function updateAiSettings(
   db: Database, ctx: Ctx, input: Partial<AiSettings>,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       requireAdmin(context.role);
       const current = context.settings;
@@ -379,7 +379,7 @@ export async function cleanupAiHistory(
 ) {
   try {
     const now = opts.now ?? new Date();
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       const deleted = await cleanupHistoryTx(tx, ctx, context, now);
       return {
@@ -410,7 +410,7 @@ export async function listAiConversations(
   opts: { includeArchived?: boolean; now?: Date } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       await cleanupHistoryTx(
         tx, ctx, context, opts.now ?? new Date());
@@ -434,7 +434,7 @@ export async function createAiConversation(
   db: Database, ctx: Ctx, input: { title?: string } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       assertAssistantUsable(context);
       await cleanupHistoryTx(tx, ctx, context, new Date());
@@ -455,7 +455,7 @@ export async function getAiConversation(
   opts: { now?: Date } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       await cleanupHistoryTx(
         tx, ctx, context, opts.now ?? new Date());
@@ -485,7 +485,7 @@ export async function deleteAiConversation(
   db: Database, ctx: Ctx, conversationId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await contextTx(tx, ctx);
       await ownConversationTx(tx, ctx, conversationId);
       await tx.query(
@@ -503,7 +503,7 @@ export async function archiveAiConversation(
   db: Database, ctx: Ctx, conversationId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await contextTx(tx, ctx);
       await ownConversationTx(tx, ctx, conversationId);
       const row = (await tx.query(
@@ -590,7 +590,7 @@ export async function createAiDraft(
   },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       if (!context.permissions.canCreateDrafts) {
         throw new ApiError(403, "somente_leitura",
@@ -641,7 +641,7 @@ export async function listAiDrafts(
   opts: { status?: AiDraftStatus } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       const rows = (await tx.query(
         `select * from public.ai_drafts
@@ -672,7 +672,7 @@ export async function getAiDraft(
   db: Database, ctx: Ctx, draftId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       return shapeDraft(
         await visibleDraftTx(tx, ctx, draftId),
@@ -687,7 +687,7 @@ export async function updateAiDraft(
   input: { title?: string; content?: string },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       if (!context.permissions.canCreateDrafts) {
         throw new ApiError(403, "somente_leitura");
@@ -725,7 +725,7 @@ export async function discardAiDraft(
   db: Database, ctx: Ctx, draftId: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       if (!context.permissions.canCreateDrafts) {
         throw new ApiError(403, "somente_leitura");
@@ -941,7 +941,7 @@ export async function reserveAiQuota(
   },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       if (input.conversationId) {
         await ownConversationTx(tx, ctx, input.conversationId);
@@ -958,7 +958,7 @@ export async function consumeAiQuota(
   input: { calls: number; tokens: number; now?: Date },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await contextTx(tx, ctx);
       return consumeTx(tx, ctx, reservationId, {
         ...input, now: input.now ?? new Date(),
@@ -976,7 +976,7 @@ export async function releaseAiQuota(
   },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       await contextTx(tx, ctx);
       return releaseTx(tx, ctx, reservationId, {
         ...input, now: input.now ?? new Date(),
@@ -1015,7 +1015,7 @@ export async function getAiUsage(
   db: Database, ctx: Ctx, opts: { now?: Date } = {},
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const context = await contextTx(tx, ctx);
       requireAdmin(context.role);
       const now = opts.now ?? new Date();
@@ -1260,7 +1260,7 @@ export async function askAssistant(
   });
 
   // Fase A: contexto, histórico, idempotência e reserva.
-  const phaseA = await db.asUser(ctx.userId, async (tx) => {
+  const phaseA = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const context = await contextTx(tx, ctx);
     assertAssistantUsable(context);
     await cleanupHistoryTx(tx, ctx, context, now);
@@ -1584,7 +1584,7 @@ export async function askAssistant(
     ? aggregatedLatency : Date.now() - startedAt;
 
   // Fase C: consome/libera, grava resposta e uso.
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const context = await contextTx(tx, ctx);
     const conversationId = phaseA.conversation.id as string;
     if (!providerResult.ok) {

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json }
   from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
@@ -11,7 +11,7 @@ export async function POST(_req: Request,
   try {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
-    const res = json(await revokeStorefrontTrackingToken(getDb(), devContext(), id));
+    const res = json(await revokeStorefrontTrackingToken(getDb(), await requireCompanyContext(_req), id));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

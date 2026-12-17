@@ -1,8 +1,9 @@
 import { DEV_COMPANY_ID, DEV_USER_ID, assertEnvironmentAllowed } from "@/lib/db/client";
 /**
- * Contexto privado de desenvolvimento (Fase 1, sem login comercial).
- * A empresa NUNCA vem do navegador: é resolvida no servidor.
- * Na fase comercial, isto é substituído pela sessão Supabase Auth.
+ * Contexto sintético SOMENTE de development/test (testes e
+ * scripts locais). As rotas internas usam
+ * requireCompanyContext() (2.6, sessão verificada); isto aqui
+ * nunca é servido em preview/production.
  */
 export function devContext() {
   assertEnvironmentAllowed();
@@ -14,19 +15,17 @@ export function devContext() {
 }
 
 /**
- * Trava anti-produção da rota de IA (Fase 10, plano §1.3/§2.5):
- * sem sessão real, sem assistente fora do ambiente privado —
- * mesmo que a autenticação comercial seja configurada depois,
- * a identidade de desenvolvimento nunca opera o assistente em
- * produção. A troca pela sessão real é um ponto único aqui.
+ * Trava do assistente (2.6): mesma fronteira do resto da
+ * aplicação — dev/test com identidade sintética atrás da
+ * trava; preview/production só com banco real + Auth real
+ * configurados (assertEnvironmentAllowed). Identidade de
+ * desenvolvimento nunca opera o assistente em produção porque
+ * requireUser() nem a produz fora de dev/test.
  */
 export function assertAssistantEnvironmentAllowed(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   assertEnvironmentAllowed(env);
-  if (env.NODE_ENV === "production") {
-    throw new Error("assistente_proibido_em_producao_sem_sessao_real");
-  }
 }
 
 export function aiContext() {

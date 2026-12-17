@@ -68,7 +68,7 @@ async function settingsRowTx(tx: Tx, ctx: Ctx) {
 
 /** Configurações vigentes (padrões se nunca gravadas) + permissão. */
 export async function getAnalyticsSettings(db: Database, ctx: Ctx) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const row = await settingsRowTx(tx, ctx);
     const settings: AnalyticsSettingsShape = row
@@ -92,7 +92,7 @@ export async function updateAnalyticsSettings(
   db: Database, ctx: Ctx, input: Partial<AnalyticsSettings>,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const before = await settingsRowTx(tx, ctx);
@@ -290,7 +290,7 @@ export async function listAnalyticsGoals(
   db: Database, ctx: Ctx,
   opts: { includeInactive?: boolean } = {},
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const row = await settingsRowTx(tx, ctx);
     const settings = row ? shapeSettings(row)
@@ -315,7 +315,7 @@ export async function createAnalyticsGoal(
   db: Database, ctx: Ctx, input: AnalyticsGoalInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const def = (() => {
         try { return goalMetricDefinition(input.metricKey); }
@@ -364,7 +364,7 @@ export async function updateAnalyticsGoal(
   input: AnalyticsGoalUpdateInput & { metricKey?: string },
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const existing = (await tx.query(
         `select * from public.analytics_goals
@@ -413,7 +413,7 @@ export async function deactivateAnalyticsGoal(
   db: Database, ctx: Ctx, id: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const existing = (await tx.query(
         `select * from public.analytics_goals

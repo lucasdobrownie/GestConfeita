@@ -69,7 +69,7 @@ export async function migrateStagingStock(
     migrated: 0, alreadyMigrated: 0, pending: [],
     skippedExamples: 0, totalQtyValue: 0, items: [],
   };
-  const stagingRows = await db.asUser(ctx.userId, async (tx) => {
+  const stagingRows = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     return (await tx.query(
       `select st.*, i.name as ingredient_name, i.base_unit_code,
@@ -108,7 +108,7 @@ export async function migrateStagingStock(
     if (isExample(payload, staging.ingredient_name)) {
       report.skippedExamples++;
       const reason = "exemplo_rotulado: exemplo nunca migra como saldo real";
-      await db.asUser(ctx.userId, (tx) =>
+      await db.asUser(ctx.identity ?? ctx.userId, (tx) =>
         markPendingTx(tx, ctx, staging.id, reason));
       report.pending.push({ legacyId: staging.legacy_id, name, reason });
       report.items.push({ ...baseItem, status: "pendencia", qty: null,
@@ -117,7 +117,7 @@ export async function migrateStagingStock(
     }
 
     try {
-      const outcome = await db.asUser(ctx.userId, async (tx) => {
+      const outcome = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
         requireAdmin(await roleOf(tx, ctx));
         await tx.query(
           `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -279,7 +279,7 @@ export async function migrateStagingStock(
     } catch (e) {
       const reason = e instanceof ApiError
         ? e.message : (e instanceof Error ? e.message : String(e));
-      await db.asUser(ctx.userId, (tx) =>
+      await db.asUser(ctx.identity ?? ctx.userId, (tx) =>
         markPendingTx(tx, ctx, staging.id, reason)).catch(() => {});
       report.pending.push({ legacyId: staging.legacy_id, name, reason });
       report.items.push({ ...baseItem, status: "pendencia", qty: null,

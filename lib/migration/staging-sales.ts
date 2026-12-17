@@ -148,7 +148,7 @@ function parseBirthday(raw: unknown) {
 export async function loadLegacySalesStaging(
   db: Database, ctx: Ctx, data: LegacySalesData,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     const itemsByOrder = new Map<string, any[]>();
     for (const item of data.orderItems ?? []) {
@@ -229,14 +229,14 @@ async function migrateCustomerRow(
     section.skippedExamples++;
     const reason = "exemplo_rotulado: exemplo nunca migra como "
       + "cliente real";
-    await db.asUser(ctx.userId, (tx) => markStagingTx(tx, ctx,
+    await db.asUser(ctx.identity ?? ctx.userId, (tx) => markStagingTx(tx, ctx,
       "legacy_staging_customers", staging.id, "ignorado_exemplo",
       null, reason, "migrated_customer_id"));
     section.pending.push({ legacyId: staging.legacy_id, reason });
     return;
   }
   try {
-    const outcome = await db.asUser(ctx.userId, async (tx) => {
+    const outcome = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -352,7 +352,7 @@ async function migrateCustomerRow(
     else section.migrated++;
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
-    await db.asUser(ctx.userId, (tx) => markStagingTx(tx, ctx,
+    await db.asUser(ctx.identity ?? ctx.userId, (tx) => markStagingTx(tx, ctx,
       "legacy_staging_customers", staging.id, "pendencia", null,
       reason, "migrated_customer_id")).catch(() => {});
     section.pending.push({ legacyId: staging.legacy_id, reason });
@@ -430,7 +430,7 @@ async function migrateOrderRow(
   }
   const savedPaths: string[] = [];
   try {
-    const outcome = await db.asUser(ctx.userId, async (tx) => {
+    const outcome = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -883,7 +883,7 @@ async function migrateOrderRow(
       section.skippedExamples++;
       const reason = "exemplo_rotulado: encomenda de cliente de "
         + "exemplo não migra";
-      await db.asUser(ctx.userId, (tx) => markStagingTx(tx, ctx,
+      await db.asUser(ctx.identity ?? ctx.userId, (tx) => markStagingTx(tx, ctx,
         "legacy_staging_sales_orders", staging.id,
         "ignorado_exemplo", null, reason,
         "migrated_sales_order_id"));
@@ -892,7 +892,7 @@ async function migrateOrderRow(
   } catch (e) {
     for (const path of savedPaths) removeAttachmentFile(path);
     const reason = e instanceof Error ? e.message : String(e);
-    await db.asUser(ctx.userId, (tx) => markStagingTx(tx, ctx,
+    await db.asUser(ctx.identity ?? ctx.userId, (tx) => markStagingTx(tx, ctx,
       "legacy_staging_sales_orders", staging.id, "pendencia", null,
       reason, "migrated_sales_order_id")).catch(() => {});
     section.pending.push({ legacyId: staging.legacy_id, reason });
@@ -1043,7 +1043,7 @@ async function migratePaymentRow(
   }
   const savedPaths: string[] = [];
   try {
-    const outcome = await db.asUser(ctx.userId, async (tx) => {
+    const outcome = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -1083,7 +1083,7 @@ async function migratePaymentRow(
       section.skippedExamples++;
       const reason = "exemplo_rotulado: pagamento de encomenda de "
         + "exemplo não migra";
-      await db.asUser(ctx.userId, (tx) => markStagingTx(tx, ctx,
+      await db.asUser(ctx.identity ?? ctx.userId, (tx) => markStagingTx(tx, ctx,
         "legacy_staging_sales_payments", staging.id,
         "ignorado_exemplo", null, reason, "migrated_payment_id"));
       section.pending.push({ legacyId: staging.legacy_id, reason });
@@ -1091,7 +1091,7 @@ async function migratePaymentRow(
   } catch (e) {
     for (const path of savedPaths) removeAttachmentFile(path);
     const reason = e instanceof Error ? e.message : String(e);
-    await db.asUser(ctx.userId, (tx) => markStagingTx(tx, ctx,
+    await db.asUser(ctx.identity ?? ctx.userId, (tx) => markStagingTx(tx, ctx,
       "legacy_staging_sales_payments", staging.id, "pendencia", null,
       reason, "migrated_payment_id")).catch(() => {});
     section.pending.push({ legacyId: staging.legacy_id, reason });
@@ -1115,7 +1115,7 @@ export async function migrateStagingSales(
       warnings: 0 },
     notes: [],
   };
-  const load = async (table: string) => db.asUser(ctx.userId,
+  const load = async (table: string) => db.asUser(ctx.identity ?? ctx.userId,
     async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       return (await tx.query(
@@ -1135,7 +1135,7 @@ export async function migrateStagingSales(
   }
   // payment_status materializado confere com os lançamentos reais
   // (pagamento pendente na migração não deixa status otimista).
-  await db.asUser(ctx.userId, async (tx) => {
+  await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     const orders = (await tx.query(
       `select o.id, o.status, o.total_amount,

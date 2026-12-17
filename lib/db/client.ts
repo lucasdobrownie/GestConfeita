@@ -3,6 +3,7 @@ import pg from "pg";
 import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { applyMatrix } from "@/lib/repositories/permissions";
+import { validateAuthConfig } from "@/lib/auth/config";
 
 export const DEV_COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -16,13 +17,10 @@ export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
  *    seed no boot — comportamento de desenvolvimento preservado.
  *  - `PgDatabase`: PostgreSQL real via `pg` + Pool, para
  *    Preview/Production. NÃO aplica migration nem seed (quem
- *    migra é scripts/migrate.mjs, subetapa 2.2) e NÃO é servido
- *    por `getDb()` ainda: produção/preview continuam recusando
- *    até os gates das subetapas seguintes (2.5 identidade por
- *    claims, 2.6 Auth; o papel mínimo versionado é a 2.4). O
- *    adaptador existe e é provado em PostgreSQL descartável;
- *    liberar o caminho é decisão posterior, não efeito colateral
- *    desta subetapa.
+ *    migra é scripts/migrate.mjs, subetapa 2.2). Desde a 2.6 é
+ *    servido por `getDb()` em preview/production SOMENTE com
+ *    Auth real configurado (validateAuthConfig) — sem isso, ou
+ *    sem DATABASE_URL válida, recusa explícita sem fallback.
  *
  * Modo explícito por ambiente (A15): GESTCONFEITA_ENV=
  * development|test|preview|production. Sem ele, só
@@ -31,9 +29,8 @@ export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
  * validam a configuração do adaptador real (fail-closed A16:
  * sem DATABASE_URL, URL inválida, sem TLS fora de localhost,
  * usuário privilegiado, pool fora da faixa ou variável de
- * desenvolvimento presente = erro explícito) e então recusam
- * pelos gates pendentes. Nunca há fallback para PGlite, seed
- * ou identidade de desenvolvimento.
+ * desenvolvimento presente = erro explícito). Nunca há
+ * fallback para PGlite, seed ou identidade de desenvolvimento.
  *
  * Decisão arquitetural vigente (Etapa 1): banco acessado
  * SOMENTE pelo servidor, schema `app` fora da Data API; os
@@ -94,7 +91,7 @@ export interface PgDbConfig {
  * qualquer transação (A16). Atualizar a cada migration nova
  * que a aplicação passar a depender.
  */
-export const EXPECTED_MIGRATION_HEAD = 43;
+export const EXPECTED_MIGRATION_HEAD = 44;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {
@@ -170,11 +167,11 @@ export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConf
   };
 }
 
-const GATES_PENDING =
-  "adaptador PostgreSQL real (2.3), papel mínimo versionado " +
-  "(2.4) e identidade por claims (2.5) existem, mas " +
-  "preview/production continuam recusando até o gate da " +
-  "subetapa seguinte (2.6 Auth real). Sem fallback para PGlite.";
+// Subetapa 2.6: o gate de Auth fechou — preview/production
+// servem pelo adaptador pg SOMENTE com DATABASE_URL válida
+// (papel mínimo, TLS) E Auth real configurado. Faltando
+// qualquer peça, a recusa continua explícita e sem fallback
+// para PGlite, seed ou identidade de desenvolvimento.
 
 /**
  * Trava de ambiente: chamada no construtor do PGlite, em toda
@@ -197,10 +194,14 @@ export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
     }
     return;
   }
-  // preview/production: valida a configuração (fail-closed) e
-  // recusa pelos gates pendentes.
+  // preview/production: banco real + Auth real, fail-closed.
   validatePgConfig(env);
-  throw new Error(`GestConfeita: modo ${mode} bloqueado — ${GATES_PENDING}`);
+  const auth = validateAuthConfig(env);
+  if (auth.kind !== "supabase") {
+    throw new Error(
+      `GestConfeita: modo ${mode} sem Auth real configurado — ` +
+      "sem fallback para identidade de desenvolvimento.");
+  }
 }
 
 export type QueryResult<T = Record<string, unknown>> = { rows: T[] };
@@ -264,14 +265,18 @@ export interface VerifiedIdentity {
   readonly [identitySeal]: true;
   readonly userId: string;
   readonly email?: string;
+  /** E-mail confirmado segundo o provedor, conferido no
+   * servidor via getUser() (2.6) — nunca do navegador. */
+  readonly emailVerified?: boolean;
 }
 export function sealVerifiedIdentity(
-  userId: string, opts?: { email?: string },
+  userId: string, opts?: { email?: string; emailVerified?: boolean },
 ): VerifiedIdentity {
   if (!UUID_RE.test(userId ?? "")) {
     throw new Error("sealVerifiedIdentity exige userId resolvido no servidor");
   }
-  return { [identitySeal]: true, userId, email: opts?.email };
+  return { [identitySeal]: true, userId, email: opts?.email,
+           emailVerified: opts?.emailVerified === true };
 }
 function isVerifiedIdentity(v: unknown): v is VerifiedIdentity {
   return typeof v === "object" && v !== null
@@ -365,7 +370,8 @@ function memberContext(
       sub: userId, role: "authenticated", aud: "authenticated",
       iat: now, exp: now + 3600, aal: "aal1",
       ...(isVerifiedIdentity(identity) && identity.email
-        ? { email: identity.email } : {}),
+        ? { email: identity.email,
+            email_verified: identity.emailVerified === true } : {}),
     },
   };
 }
@@ -493,8 +499,7 @@ const pgTypes = {
  * Adaptador PostgreSQL real (A2/A9): Pool singleton preguiçoso
  * por instância, pequeno (1–5, padrão 3), checkout com prazo,
  * cliente com erro no meio da transação descartado. Construído
- * só com configuração explícita validada; `getDb()` ainda não
- * o serve (gates pendentes). A primeira utilização prova a
+ * só com configuração explícita validada. A primeira utilização prova a
  * conexão: papel de login sem super/BYPASSRLS e head de
  * migrations >= esperado — variável presente não é prova (A16).
  */
@@ -702,12 +707,18 @@ export class PgDatabase implements Db {
 const globalDb = globalThis as { __gestconfeitaDb?: Db | null };
 export function getDb(): Db {
   // Trava em toda chamada, antes até de devolver o singleton:
-  // banco de desenvolvimento nunca é servido fora de dev/test,
-  // e preview/production recusam até os gates (sem fallback).
+  // banco de desenvolvimento nunca é servido fora de dev/test.
+  // preview/production (2.6): adaptador pg com configuração
+  // validada + Auth real; qualquer falta recusa sem fallback.
   assertEnvironmentAllowed();
   if (!globalDb.__gestconfeitaDb) {
-    const dir = process.env.GESTCONFEITA_DB === "memory" ? undefined : (process.env.GESTCONFEITA_DB_DIR || join(process.cwd(), "data", "pglite"));
-    globalDb.__gestconfeitaDb = new PgliteDatabase(dir);
+    const mode = resolveDbMode();
+    if (mode === "preview" || mode === "production") {
+      globalDb.__gestconfeitaDb = PgDatabase.fromEnv();
+    } else {
+      const dir = process.env.GESTCONFEITA_DB === "memory" ? undefined : (process.env.GESTCONFEITA_DB_DIR || join(process.cwd(), "data", "pglite"));
+      globalDb.__gestconfeitaDb = new PgliteDatabase(dir);
+    }
   }
   return globalDb.__gestconfeitaDb;
 }

@@ -89,7 +89,7 @@ export async function migrateStagingRecipes(
   db: Database, ctx: Ctx, o: { includeExamples?: boolean } = {},
 ): Promise<StagingMigrationReport> {
   const report: StagingMigrationReport = { migrated: 0, pending: 0, skippedExamples: 0, details: [] };
-  const stagingIds = await db.asUser(ctx.userId, async (tx) => {
+  const stagingIds = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireWrite(await roleOf(tx, ctx));
     const rows = (await tx.query(
       `select id from public.legacy_staging_recipes
@@ -100,7 +100,7 @@ export async function migrateStagingRecipes(
 
   for (const stagingId of stagingIds) {
     try {
-      const detail = await db.asUser(ctx.userId, async (tx): Promise<StagingMigrationDetail & { skippedExample?: boolean }> => {
+      const detail = await db.asUser(ctx.identity ?? ctx.userId, async (tx): Promise<StagingMigrationDetail & { skippedExample?: boolean }> => {
         requireWrite(await roleOf(tx, ctx));
         const staging = (await tx.query(
           `select * from public.legacy_staging_recipes where company_id=$1 and id=$2`,
@@ -273,7 +273,7 @@ export async function migrateStagingRecipes(
       try { mapDbError(e); } catch (mapped) {
         message = mapped instanceof Error ? mapped.message : message;
       }
-      const legacyId = await db.asUser(ctx.userId, async (tx) => {
+      const legacyId = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
         const row = (await tx.query(
           `select legacy_id from public.legacy_staging_recipes where company_id=$1 and id=$2`,
           [ctx.companyId, stagingId])).rows[0] as any;

@@ -195,7 +195,7 @@ export async function commercialAnalytics(
   const warnings: string[] = [];
 
   // ---------------------------------------------------------- SQL
-  const sql = await db.asUser(ctx.userId, async (tx) => {
+  const sql = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
 
     // Snapshot de categoria (migração 028) pode ainda não existir.

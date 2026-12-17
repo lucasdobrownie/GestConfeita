@@ -194,7 +194,7 @@ export async function loadLegacyFinanceStaging(
   db: Database, ctx: Ctx, input: FinanceLegacyImportInput,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const timezone = await companyTimezoneTx(tx, ctx);
       let staged = 0;
@@ -380,7 +380,7 @@ export async function getLegacyFinanceStatus(
   db: Database, ctx: Ctx,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       // Status carrega somas financeiras do staging: mesma
       // liberação do financeiro (038), viewer fora.
@@ -427,7 +427,7 @@ export async function migrateLegacyFinance(
 ) {
   const now = opts.now ?? new Date();
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       await tx.query(
         `select pg_advisory_xact_lock(hashtextextended($1,0))`,

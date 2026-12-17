@@ -1,11 +1,11 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { saveStorefrontZone } from "@/lib/repositories/storefront";
 export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   try {
-    const res = json(await saveStorefrontZone(getDb(), devContext(), await body(req)), 201);
+    const res = json(await saveStorefrontZone(getDb(), await requireCompanyContext(req), await body(req)), 201);
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

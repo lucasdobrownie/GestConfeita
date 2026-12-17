@@ -1,4 +1,4 @@
-import type { Database, Tx } from "@/lib/db/client";
+import type { Database, Tx, VerifiedIdentity } from "@/lib/db/client";
 import { slugify } from "@/lib/domain/units";
 import { Dec } from "@/lib/domain/decimal";
 import { convertQtyDec } from "@/lib/domain/recipe-cost";
@@ -24,6 +24,9 @@ export interface Ctx {
   userId: string | null;
   companyId: string;
   actorKind?: "membro" | "loja";
+  /** Identidade selada da sessão verificada (2.6); quando
+   * presente, é ela que afirma as claims da transação. */
+  identity?: VerifiedIdentity;
 }
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
@@ -97,7 +100,7 @@ export function mapDbError(e: unknown): never {
 
 // ---------- Categorias ----------
 export async function listCategories(db: Database, ctx: Ctx, o: { q: string; page: number; pageSize: number; scope?: string }) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
     let where = `company_id=$1 and deleted_at is null and name ilike $2`;
@@ -109,7 +112,7 @@ export async function listCategories(db: Database, ctx: Ctx, o: { q: string; pag
 }
 export async function saveCategory(db: Database, ctx: Ctx, data: any, id?: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const slug = slugify(data.name);
       let row: any;
@@ -127,7 +130,7 @@ export async function saveCategory(db: Database, ctx: Ctx, data: any, id?: strin
   } catch (e) { mapDbError(e); }
 }
 export async function deleteCategory(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     const used = await tx.query(`select (select count(*) from public.products where company_id=$1 and category_id=$2 and deleted_at is null) + (select count(*) from public.ingredients where company_id=$1 and category_id=$2 and deleted_at is null) as total`, [ctx.companyId, id]);
     if (Number((used.rows[0] as any).total) > 0) throw new ApiError(409, "categoria_em_uso", "Categoria em uso: desative ou mova os cadastros antes de excluir.");
@@ -165,7 +168,7 @@ const supplierSelect = `
   ) pc on true`;
 
 export async function listSuppliers(db: Database, ctx: Ctx, o: { q: string; page: number; pageSize: number }) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const digits = o.q.replace(/\D/g, "");
     // Matriz: busca por documento só para quem vê documento.
@@ -199,7 +202,7 @@ async function supplierDetailTx(tx: Tx, ctx: Ctx, id: string) {
 }
 
 export async function getSupplier(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const detail = await supplierDetailTx(tx, ctx, id);
     if (!detail) throw new ApiError(404, "nao_encontrado");
@@ -209,7 +212,7 @@ export async function getSupplier(db: Database, ctx: Ctx, id: string) {
 
 export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       // Matriz: member edita fornecedor com documento mascarado;
       // máscara/vazio preserva documento e inscrição gravados.
@@ -304,7 +307,7 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
 }
 
 export async function deleteSupplier(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     // Em uso (itens, lotes, pedidos ou recebimentos) não exclui: só
     // desativa (§2.5).
@@ -364,7 +367,7 @@ async function supplierItemsTx(tx: Tx, ctx: Ctx, supplierId: string) {
 }
 
 export async function listSupplierItems(db: Database, ctx: Ctx, supplierId: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const exists = (await tx.query(
       `select id from public.suppliers
@@ -380,7 +383,7 @@ export async function saveSupplierItem(
   db: Database, ctx: Ctx, supplierId: string, data: any, itemLinkId?: string,
 ) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const supplier = (await tx.query(
         `select id, is_active from public.suppliers
@@ -450,7 +453,7 @@ export async function saveSupplierItem(
 export async function deleteSupplierItem(
   db: Database, ctx: Ctx, supplierId: string, itemLinkId: string,
 ) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     const r = await tx.query(
       `update public.supplier_items
@@ -481,7 +484,7 @@ function shapeIngredient(r: any) {
   return { ...r, density_g_per_ml: num(r.density_g_per_ml), unit_cost_base: num(r.unit_cost_base), purchase_qty: num(r.purchase_qty), purchase_price: num(r.purchase_price) };
 }
 export async function listIngredients(db: Database, ctx: Ctx, o: { q: string; page: number; pageSize: number; categoryId?: string; kind?: string }) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
     let where = `i.company_id=$1 and i.deleted_at is null and i.name ilike $2`;
@@ -504,7 +507,7 @@ async function currentIngredientPrice(tx: Tx, ctx: Ctx, ingredientId: string) {
 
 export async function saveIngredient(db: Database, ctx: Ctx, data: any, id?: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const hasQty = data.purchaseQty !== undefined && data.purchaseQty !== null;
       const hasPrice = data.purchasePrice !== undefined && data.purchasePrice !== null;
@@ -657,7 +660,7 @@ export async function saveIngredient(db: Database, ctx: Ctx, data: any, id?: str
   } catch (e) { if (e instanceof ApiError) throw e; mapDbError(e); }
 }
 export async function deleteIngredient(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     // Fase 2: ingrediente em ficha (rascunho/publicada) não exclui — desative.
     const used = await tx.query(`select count(*) total from public.recipe_items i
@@ -703,7 +706,7 @@ async function productDetail(tx: Tx, ctx: Ctx, id: string) {
   return { ...p, net_weight_g: num(p.net_weight_g), yield_qty: num(p.yield_qty), flavors, variants, images };
 }
 export async function listProducts(db: Database, ctx: Ctx, o: { q: string; page: number; pageSize: number; categoryId?: string; status?: string }) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const params: unknown[] = [ctx.companyId, `%${o.q}%`];
     let where = `p.company_id=$1 and p.deleted_at is null and p.name ilike $2`;
@@ -718,7 +721,7 @@ export async function listProducts(db: Database, ctx: Ctx, o: { q: string; page:
 }
 export async function saveProduct(db: Database, ctx: Ctx, data: any, id?: string) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const slug = slugify(data.name);
@@ -811,7 +814,7 @@ export async function saveProduct(db: Database, ctx: Ctx, data: any, id?: string
   } catch (e) { if (e instanceof ApiError) throw e; mapDbError(e); }
 }
 export async function deleteProduct(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     requireAdmin(await roleOf(tx, ctx));
     // Fase 2: produto com variação vinculada a ficha não exclui.
     const used = await tx.query(`select count(*) total from public.product_variant_recipes l
@@ -833,11 +836,11 @@ export async function deleteProduct(db: Database, ctx: Ctx, id: string) {
   });
 }
 export async function getProduct(db: Database, ctx: Ctx, id: string) {
-  return db.asUser(ctx.userId, async (tx) => { await roleOf(tx, ctx); const p = await productDetail(tx, ctx, id); if (!p) throw new ApiError(404, "nao_encontrado"); return p; });
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => { await roleOf(tx, ctx); const p = await productDetail(tx, ctx, id); if (!p) throw new ApiError(404, "nao_encontrado"); return p; });
 }
 export async function addProductImage(db: Database, ctx: Ctx, productId: string, img: { storagePath: string; altText?: string; mimeType: string; sizeBytes: number }) {
   try {
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const exists = await tx.query(`select id from public.products where company_id=$1 and id=$2 and deleted_at is null`, [ctx.companyId, productId]);
       if (!exists.rows.length) throw new ApiError(404, "nao_encontrado");
@@ -850,7 +853,7 @@ export async function addProductImage(db: Database, ctx: Ctx, productId: string,
   } catch (e) { if (e instanceof ApiError) throw e; mapDbError(e); }
 }
 export async function getImage(db: Database, ctx: Ctx, imageId: string) {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     // Foto de produto OU de ficha técnica (Fase 2), sempre da empresa do contexto.
     const row = (await tx.query(

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { setStorefrontProductAddonGroups } from "@/lib/repositories/storefront";
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ export async function PUT(req: Request,
   try {
     const { productId } = await params;
     const res = json(await setStorefrontProductAddonGroups(
-      getDb(), devContext(), productId, await body(req)));
+      getDb(), await requireCompanyContext(req), productId, await body(req)));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

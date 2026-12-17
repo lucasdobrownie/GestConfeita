@@ -92,7 +92,7 @@ export async function resolveAiToolContext(
   if (!ctx.userId || ctx.actorKind === "loja") {
     throw new AiToolRefusal();
   }
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const analyticsRow = (await tx.query(
       `select * from public.analytics_settings where company_id=$1`,
@@ -584,7 +584,7 @@ async function contasAVencer(
   const direcao = args.direcao ?? "ambas";
   const today = dateInTimezone(now, context.timezone);
   const until = addDays(today, dias);
-  const { rows, totals } = await db.asUser(ctx.userId, async (tx) => {
+  const { rows, totals } = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const params: unknown[] = [ctx.companyId, until];
     let where = `e.company_id=$1 and e.cancelled_at is null
       and not e.is_estimate and b.open_amount > 0
@@ -1459,7 +1459,7 @@ async function lojaResumo(
 ): Promise<AiCitationEnvelope> {
   const admin: any = await getStorefrontAdmin(db, ctx);
   const reviews: any = await listStorefrontReviews(db, ctx);
-  const queueCounts = await db.asUser(ctx.userId, async (tx) => {
+  const queueCounts = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const rows = (await tx.query(
       `select payment_state, count(*)::int as n
        from public.storefront_orders where company_id=$1

@@ -109,7 +109,7 @@ async function draftContext(
   db: Database, ctx: Ctx,
 ): Promise<DraftContext> {
   const tool = await resolveAiToolContext(db, ctx);
-  const row = await db.asUser(ctx.userId, async (tx) =>
+  const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select is_enabled, test_mode from public.ai_settings
        where company_id=$1`, [ctx.companyId])).rows[0] as any);
@@ -218,7 +218,7 @@ function shapeCard(
 async function loadDraftRow(
   db: Database, ctx: Ctx, draftId: string,
 ): Promise<any> {
-  const row = await db.asUser(ctx.userId, async (tx) =>
+  const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select * from public.ai_drafts
        where company_id=$1 and id=$2`,
@@ -239,7 +239,7 @@ export async function expireAiDrafts(
 ) {
   try {
     const now = opts.now ?? new Date();
-    return await db.asUser(ctx.userId, async (tx) => {
+    return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const rows = (await tx.query(
         `update public.ai_drafts set status='expirado'
          where company_id=$1
@@ -257,7 +257,7 @@ export async function expireAiDrafts(
 async function customerRow(
   db: Database, ctx: Ctx, customerId: string,
 ): Promise<any> {
-  const row = await db.asUser(ctx.userId, async (tx) =>
+  const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select id, name, status, marketing_consent_at,
               anonymized_at
@@ -274,7 +274,7 @@ async function customerRow(
 async function productFacts(
   db: Database, ctx: Ctx, productId: string,
 ): Promise<DescriptionFacts> {
-  return db.asUser(ctx.userId, async (tx) => {
+  return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const product = (await tx.query(
       `select p.*, c.name as category_name
        from public.products p
@@ -376,7 +376,7 @@ async function productFacts(
 async function storeFacts(
   db: Database, ctx: Ctx,
 ): Promise<DescriptionFacts> {
-  const row = await db.asUser(ctx.userId, async (tx) =>
+  const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select display_name, description, is_enabled,
               accepts_pickup, accepts_delivery,
@@ -410,7 +410,7 @@ async function storeFacts(
 async function reviewRow(
   db: Database, ctx: Ctx, reviewId: string,
 ): Promise<any> {
-  const row = await db.asUser(ctx.userId, async (tx) =>
+  const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select r.*, o.order_number, o.order_year
        from public.storefront_reviews r
@@ -453,7 +453,7 @@ async function buildCustomerText(
   const objetivo = input.objetivo!;
   let clienteId = input.clienteId;
   if (input.encomendaId && !clienteId) {
-    const order = await db.asUser(ctx.userId, async (tx) =>
+    const order = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       (await tx.query(
         `select customer_id from public.sales_orders
          where company_id=$1 and id=$2 and deleted_at is null`,
@@ -478,7 +478,7 @@ async function buildCustomerText(
       + "marketing registrado do cliente. Nenhum rascunho de "
       + "contato foi gerado.");
   }
-  const contacts = await db.asUser(ctx.userId, async (tx) =>
+  const contacts = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select can_message from public.customer_contacts
        where company_id=$1 and customer_id=$2
@@ -1081,7 +1081,7 @@ export async function generateAiDraft(
       limite: input.limite,
       conversationId: input.conversationId,
     });
-    const existing = await db.asUser(ctx.userId, async (tx) =>
+    const existing = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       (await tx.query(
         `select * from public.ai_drafts
          where company_id=$1 and created_by=$2
@@ -1124,7 +1124,7 @@ export async function generateAiDraft(
       avisos: build.avisos,
       aplicacao: AI_DRAFT_META[input.kind].destino,
     };
-    const row = await db.asUser(ctx.userId, async (tx) => {
+    const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       // Serializa gerar com a mesma chave: retry simultâneo
       // não duplica rascunho.
       await tx.query(
@@ -1215,7 +1215,7 @@ export async function listAiDraftCards(
     const now = opts.now ?? new Date();
     const context = await draftContext(db, ctx);
     await expireAiDrafts(db, ctx, { now });
-    const rows = await db.asUser(ctx.userId, async (tx) =>
+    const rows = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       (await tx.query(
         `select * from public.ai_drafts
          where company_id=$1
@@ -1292,7 +1292,7 @@ export async function editAiDraftCard(
           { ...check });
       }
     }
-    const updated = await db.asUser(ctx.userId, async (tx) => {
+    const updated = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const result = (await tx.query(
         `update public.ai_drafts set title=$3, content=$4
          where company_id=$1 and id=$2 and status='pendente'
@@ -1573,7 +1573,7 @@ export async function applyAiDraft(
     // efeito aplicado.
     let approved = row;
     if (row.status === "pendente") {
-      approved = await db.asUser(ctx.userId, async (tx) => {
+      approved = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
         const result = (await tx.query(
           `update public.ai_drafts
            set status='aprovado', approved_by=$3,
@@ -1594,7 +1594,7 @@ export async function applyAiDraft(
     }
     const { referencia, resultado } = await applyDestination(
       db, ctx, approved, now);
-    const applied = await db.asUser(ctx.userId, async (tx) => {
+    const applied = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const result = (await tx.query(
         `update public.ai_drafts
          set status='aplicado', applied_by=$3, applied_at=$4,
