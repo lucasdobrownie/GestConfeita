@@ -56,22 +56,22 @@ function shapeCoupon(r: any) {
 const COUPON_SELECT = `
   select c.*,
     coalesce(cat.name, p.name, v.name) as scope_label,
-    (select count(*) from public.storefront_coupon_redemptions r
+    (select count(*) from public.storefront_coupon_redemptions_operational r
       where r.company_id = c.company_id and r.coupon_id = c.id
         and r.status = 'reservado') as uses_reserved,
-    (select count(*) from public.storefront_coupon_redemptions r
+    (select count(*) from public.storefront_coupon_redemptions_operational r
       where r.company_id = c.company_id and r.coupon_id = c.id
         and r.status = 'consumido') as uses_consumed,
-    (select count(*) from public.storefront_coupon_redemptions r
+    (select count(*) from public.storefront_coupon_redemptions_operational r
       where r.company_id = c.company_id and r.coupon_id = c.id
         and r.status = 'liberado') as uses_released
-  from public.storefront_coupons c
+  from public.storefront_coupons_operational c
   left join public.categories cat
     on cat.company_id = c.company_id
    and cat.id = c.scope_category_id
   left join public.products p
     on p.company_id = c.company_id and p.id = c.scope_product_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = c.company_id and v.id = c.scope_variant_id
   where c.company_id = $1 and c.deleted_at is null`;
 
@@ -111,7 +111,8 @@ async function validateScopeTargetTx(
   const checks: [string | null | undefined, string, string][] = [
     [input.scopeCategoryId, "categories", "Categoria"],
     [input.scopeProductId, "products", "Produto"],
-    [input.scopeVariantId, "product_variants", "Variação"],
+    [input.scopeVariantId, "product_variants_operational",
+      "Variação"],
   ];
   for (const [id, table, label] of checks) {
     if (!id) continue;

@@ -55,7 +55,9 @@ import {
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
-import { capsOf } from "@/lib/repositories/permissions";
+import {
+  capsOf, readSource, rereadRowTx,
+} from "@/lib/repositories/permissions";
 import {
   resolveOrderNotificationsTx, upsertNotificationTx,
 } from "@/lib/repositories/notifications-core";
@@ -211,7 +213,7 @@ export function mapSalesDbError(e: unknown): never {
 // ------------------------------------------------------------ settings
 export async function settingsTx(tx: Tx, ctx: Ctx): Promise<SalesSettings> {
   const row = (await tx.query(
-    `select * from public.company_sales_settings where company_id=$1`,
+    `select * from ${readSource(ctx, "company_sales_settings")} where company_id=$1`,
     [ctx.companyId])).rows[0] as any;
   if (!row) return { ...DEFAULT_SALES_SETTINGS };
   return {
@@ -250,7 +252,7 @@ async function resolveCustomerTx(
   opts: { blockAnonymized: boolean },
 ) {
   const customer = (await tx.query(
-    `select * from public.customers
+    `select * from public.customers_operational
      where company_id=$1 and id=$2 and deleted_at is null`,
     [ctx.companyId, customerId])).rows[0] as any;
   if (!customer) {
@@ -266,7 +268,7 @@ async function resolveCustomerTx(
       "Cliente anonimizado não recebe novo documento.");
   }
   const contact = (await tx.query(
-    `select * from public.customer_contacts
+    `select * from public.customer_contacts_operational
      where company_id=$1 and customer_id=$2 and deleted_at is null
      order by is_primary desc, created_at limit 1`,
     [ctx.companyId, customerId])).rows[0] as any;
@@ -316,7 +318,7 @@ async function resolveAddressTx(
     };
   }
   const row = (await tx.query(
-    `select * from public.customer_addresses
+    `select * from public.customer_addresses_operational
      where company_id=$1 and customer_id=$2 and deleted_at is null
        and ($3::uuid is null or id=$3)
      order by is_default desc, created_at limit 1`,
@@ -410,7 +412,7 @@ async function resolveItemsTx(
          p.status as product_status, f.name as variant_flavor_name,
          p.category_id as product_category_id,
          cat.name as product_category_name
-       from public.product_variants v
+       from public.product_variants_operational v
        join public.products p
          on p.company_id=v.company_id and p.id=v.product_id
        left join public.flavors f
@@ -736,8 +738,8 @@ export const PAYMENT_AGG_LATERAL = `
           and t.kind in ('sinal','saldo','parcial') then -p.amount
         else 0 end), 0) as pay_net,
       count(p.id) as pay_count
-    from public.sales_order_payments p
-    left join public.sales_order_payments t
+    from public.sales_order_payments_operational p
+    left join public.sales_order_payments_operational t
       on t.company_id = p.company_id and t.id = p.reversal_of_id
     where p.company_id = o.company_id and p.sales_order_id = o.id
   ) pay on true`;
@@ -761,8 +763,8 @@ export async function paymentTotalsTx(
 ): Promise<PaymentTotals> {
   const rows = (await tx.query(
     `select p.kind, p.amount, t.kind as reversal_of_kind
-     from public.sales_order_payments p
-     left join public.sales_order_payments t
+     from ${readSource(ctx, "sales_order_payments")} p
+     left join ${readSource(ctx, "sales_order_payments")} t
        on t.company_id = p.company_id and t.id = p.reversal_of_id
      where p.company_id = $1 and p.sales_order_id = $2`,
     [ctx.companyId, orderId])).rows as any[];
@@ -834,7 +836,7 @@ export { formatBrl };
 
 async function itemsOfTx(tx: Tx, ctx: Ctx, orderId: string) {
   return (await tx.query(
-    `select * from public.sales_order_items
+    `select * from public.sales_order_items_operational
      where company_id=$1 and sales_order_id=$2 and deleted_at is null
      order by sort_order, created_at`,
     [ctx.companyId, orderId])).rows as any[];
@@ -1004,8 +1006,8 @@ export function shapeOrder(row: any, now: Date, extra: any = {}) {
   const totals = paymentTotalsFromRow(row);
   const summary = summarizePayments({
     documentKind: row.document_kind, status: row.status,
-    totalCents: toCents(String(row.total_amount)),
-    depositRequiredCents: toCents(String(row.deposit_required_amount)),
+    totalCents: toCents(String(row.total_amount ?? 0)),
+    depositRequiredCents: toCents(String(row.deposit_required_amount ?? 0)),
     totals,
   });
   return {
@@ -1083,8 +1085,8 @@ export function shapeOrder(row: any, now: Date, extra: any = {}) {
 export async function orderRowTx(tx: Tx, ctx: Ctx, id: string) {
   return (await tx.query(
     `select o.*, c.name as live_customer_name, pay.*
-     from public.sales_orders o
-     join public.customers c
+     from public.sales_orders_operational o
+     join public.customers_operational c
        on c.company_id=o.company_id and c.id=o.customer_id
      ${PAYMENT_AGG_LATERAL}
      where o.company_id=$1 and o.id=$2 and o.deleted_at is null`,
@@ -1098,27 +1100,27 @@ export async function detailTx(
   if (!row) return null;
   const items = await itemsOfTx(tx, ctx, id);
   const events = (await tx.query(
-    `select * from public.sales_order_events
+    `select * from public.sales_order_events_operational
      where company_id=$1 and sales_order_id=$2
      order by created_at, id limit 200`,
     [ctx.companyId, id])).rows as any[];
   const payments = (await tx.query(
     `select p.*, t.kind as reversal_of_kind
-     from public.sales_order_payments p
-     left join public.sales_order_payments t
+     from public.sales_order_payments_operational p
+     left join public.sales_order_payments_operational t
        on t.company_id = p.company_id and t.id = p.reversal_of_id
      where p.company_id=$1 and p.sales_order_id=$2
      order by p.paid_at, p.created_at, p.id limit 500`,
     [ctx.companyId, id])).rows as any[];
   const attachments = (await tx.query(
-    `select a.* from public.sales_attachments a
+    `select a.* from public.sales_attachments_operational a
      where a.company_id=$1 and a.deleted_at is null and (
        a.sales_order_id=$2
        or a.sales_order_item_id in (
-         select i.id from public.sales_order_items i
+         select i.id from public.sales_order_items_operational i
          where i.company_id=$1 and i.sales_order_id=$2)
        or a.payment_id in (
-         select p.id from public.sales_order_payments p
+         select p.id from public.sales_order_payments_operational p
          where p.company_id=$1 and p.sales_order_id=$2))
      order by a.created_at, a.id limit 500`,
     [ctx.companyId, id])).rows as any[];
@@ -1187,7 +1189,7 @@ export async function expireQuotesTx(
   tx: Tx, ctx: Ctx, now: Date, onlyId?: string,
 ): Promise<number> {
   const rows = (await tx.query(
-    `select id, version from public.sales_orders
+    `select id, version from public.sales_orders_operational
      where company_id=$1 and status='orcamento' and deleted_at is null
        and valid_until is not null and valid_until < $2
        and ($3::uuid is null or id=$3)`,
@@ -1250,7 +1252,7 @@ export async function listSalesOrders(
         coalesce(o.quote_number::text,'') like '%' || $3 || '%'
         or coalesce(o.order_number::text,'') like '%' || $3 || '%'
         ${contactDigits}))
-      or exists (select 1 from public.sales_order_items i
+      or exists (select 1 from public.sales_order_items_operational i
         where i.company_id=o.company_id and i.sales_order_id=o.id
           and i.deleted_at is null and i.name_snapshot ilike $2))`;
     const add = (cond: string, value: unknown) => {
@@ -1276,8 +1278,8 @@ export async function listSalesOrders(
             when p.kind = 'estorno'
               and t.kind in ('sinal','saldo','parcial') then -p.amount
             else 0 end)
-          from public.sales_order_payments p
-          left join public.sales_order_payments t
+          from public.sales_order_payments_operational p
+          left join public.sales_order_payments_operational t
             on t.company_id = p.company_id and t.id = p.reversal_of_id
           where p.company_id = o.company_id
             and p.sales_order_id = o.id), 0)`;
@@ -1293,8 +1295,8 @@ export async function listSalesOrders(
             when p.kind = 'estorno'
               and t.kind in ('sinal','saldo','parcial') then -p.amount
             else 0 end)
-          from public.sales_order_payments p
-          left join public.sales_order_payments t
+          from public.sales_order_payments_operational p
+          left join public.sales_order_payments_operational t
             on t.company_id = p.company_id and t.id = p.reversal_of_id
           where p.company_id = o.company_id
             and p.sales_order_id = o.id), 0)`;
@@ -1314,17 +1316,17 @@ export async function listSalesOrders(
           < $${params.length}`;
     }
     const total = Number((await tx.query<{ total: string }>(
-      `select count(*) total from public.sales_orders o
-       join public.customers c
+      `select count(*) total from public.sales_orders_operational o
+       join public.customers_operational c
          on c.company_id=o.company_id and c.id=o.customer_id
        where ${where}`, params)).rows[0]?.total ?? 0);
     const rows = (await tx.query(
       `select o.*, c.name as live_customer_name, pay.*,
-         (select count(*) from public.sales_order_items i
+         (select count(*) from public.sales_order_items_operational i
           where i.company_id=o.company_id and i.sales_order_id=o.id
             and i.deleted_at is null) as items_count
-       from public.sales_orders o
-       join public.customers c
+       from public.sales_orders_operational o
+       join public.customers_operational c
          on c.company_id=o.company_id and c.id=o.customer_id
        ${PAYMENT_AGG_LATERAL}
        where ${where}
@@ -1371,7 +1373,7 @@ export async function createSalesOrder(
       const hash = payloadHash(input);
       if (input.idempotencyKey) {
         const existing = (await tx.query(
-          `select id, payload_hash from public.sales_orders
+          `select id, payload_hash from public.sales_orders_operational
            where company_id=$1 and idempotency_key=$2`,
           [ctx.companyId, input.idempotencyKey])).rows[0] as any;
         if (existing) {
@@ -1399,7 +1401,7 @@ export async function createSalesOrder(
       const hasStockControl = built.items.some(
         (i) => i.stockConsumptionMode !== "sem_controle");
       const keys = Object.keys(cols);
-      const row = (await tx.query(
+      const inserted = (await tx.query(
         `insert into public.sales_orders(
            company_id, document_kind, status, origin, order_number,
            order_year, validity_days_snapshot, timezone_snapshot,
@@ -1407,7 +1409,7 @@ export async function createSalesOrder(
            updated_by, ${keys.join(",")})
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,
            ${keys.map((_, i) => `$${i + 13}`).join(",")})
-         returning *`,
+         returning id`,
         [ctx.companyId, quick ? "encomenda" : "orcamento",
           quick ? "aguardando_sinal" : "orcamento_rascunho",
           quick ? "pedido_rapido" : "orcamento",
@@ -1417,6 +1419,9 @@ export async function createSalesOrder(
           quick && hasStockControl ? "nao_reservado" : "nao_aplicavel",
           input.idempotencyKey ?? null, hash, ctx.userId,
           ...keys.map((k) => (cols as any)[k])])).rows[0] as any;
+      // 2.7: relê pela view operacional mascarada.
+      const row = await rereadRowTx(
+        tx, ctx, "sales_orders", inserted.id);
       await persistItemsTx(tx, ctx, row.id, built, []);
       await insertEventTx(tx, ctx, row.id, "criado", null, row.status, {
         idempotencyKey: input.idempotencyKey ?? null,
@@ -1519,28 +1524,33 @@ export async function updateSalesOrder(
       }).paymentStatus;
       const keys = Object.keys(cols);
       const sets = keys.map((k, i) => `${k}=$${i + 3}`).join(",");
-      const row = (await tx.query(
+      const updatedId = (await tx.query(
         `update public.sales_orders set ${sets},
            status=$${keys.length + 3},
            deposit_waived_at = case when $${keys.length + 4}
-             then null else deposit_waived_at end,
+             then null else $${keys.length + 9}::timestamptz end,
            deposit_waived_by = case when $${keys.length + 4}
-             then null else deposit_waived_by end,
+             then null else $${keys.length + 10}::uuid end,
            deposit_waiver_reason = case when $${keys.length + 4}
-             then null else deposit_waiver_reason end,
+             then null else $${keys.length + 11} end,
            validity_days_snapshot = coalesce($${keys.length + 5},
-             validity_days_snapshot),
+             $${keys.length + 12}::int),
            payment_status=$${keys.length + 6},
            version=version+1, updated_by=$${keys.length + 7}
          where company_id=$1 and id=$2 and version=$${keys.length + 8}
-         returning *`,
+         returning id`,
         [ctx.companyId, id, ...keys.map((k) => (cols as any)[k]),
           nextStatus, depositIncreased, input.validityDays ?? null,
-          nextPaymentStatus, ctx.userId, before.version])).rows[0] as any;
-      if (!row) {
+          nextPaymentStatus, ctx.userId, before.version,
+          before.deposit_waived_at ?? null,
+          before.deposit_waived_by ?? null,
+          before.deposit_waiver_reason ?? null,
+          before.validity_days_snapshot ?? null])).rows[0] as any;
+      if (!updatedId) {
         throw new ApiError(409, "versao_desatualizada",
           "O documento mudou desde a leitura. Recarregue e tente de novo.");
       }
+      const row = await rereadRowTx(tx, ctx, "sales_orders", id);
       // Estoque (etapa 4): encomenda que já tinha necessidade
       // vigente (confirmada, ou revertida a aguardar sinal) tem a
       // reserva liberada e recalculada dos itens novos; confirmação
@@ -1649,17 +1659,17 @@ export async function limitedEditSalesOrder(
         throw new ApiError(400, "janela_invalida",
           "Fim da janela não pode ser antes do início.");
       }
-      const row = (await tx.query(
+      const updatedId = (await tx.query(
         `update public.sales_orders set
-           notes = case when $3 then $4 else notes end,
-           internal_notes = case when $5 then $6 else internal_notes end,
+           notes = case when $3 then $4 else $13 end,
+           internal_notes = case when $5 then $6 else $14 end,
            scheduled_start_at = case when $7 then $8
              else scheduled_start_at end,
            scheduled_end_at = case when $9 then $10
              else scheduled_end_at end,
            version=version+1, updated_by=$11
          where company_id=$1 and id=$2 and version=$12
-         returning *`,
+         returning id`,
         [ctx.companyId, id,
           input.notes !== undefined, input.notes?.trim() || null,
           input.internalNotes !== undefined,
@@ -1668,8 +1678,11 @@ export async function limitedEditSalesOrder(
           input.scheduledStartAt ?? null,
           input.scheduledEndAt !== undefined,
           input.scheduledEndAt ?? null,
-          ctx.userId, before.version])).rows[0] as any;
-      if (!row) throw new ApiError(409, "versao_desatualizada");
+          ctx.userId, before.version,
+          before.notes ?? null, before.internal_notes ?? null])).rows[0] as any;
+      if (!updatedId)
+        throw new ApiError(409, "versao_desatualizada");
+      const row = await rereadRowTx(tx, ctx, "sales_orders", id);
       await insertEventTx(tx, ctx, id, "editado",
         before.status, before.status,
         { summary: { limited: true, ...orderSummary(row) } });
@@ -1793,7 +1806,7 @@ export async function transitionSalesOrder(
       };
       if (input.idempotencyKey) {
         const prior = (await tx.query(
-          `select event_type from public.sales_order_events
+          `select event_type from public.sales_order_events_operational
            where company_id=$1 and sales_order_id=$2
              and idempotency_key=$3`,
           [ctx.companyId, id, input.idempotencyKey])).rows[0] as any;
@@ -2098,15 +2111,16 @@ export async function transitionSalesOrder(
       }
 
       params.push(ctx.userId, before.version);
-      const row = (await tx.query(
+      const updatedId = (await tx.query(
         `update public.sales_orders set ${sets.join(",")},
            version=version+1, updated_by=$${params.length - 1}
          where company_id=$1 and id=$2 and version=$${params.length}
-         returning *`, params)).rows[0] as any;
-      if (!row) {
+         returning id`, params)).rows[0] as any;
+      if (!updatedId) {
         throw new ApiError(409, "versao_desatualizada",
           "O documento mudou desde a leitura. Recarregue e tente de novo.");
       }
+      const row = await rereadRowTx(tx, ctx, "sales_orders", id);
       if (built && (action === "emitir" || action === "revisar")) {
         const docInput = action === "emitir"
           ? documentInputFromRow(before, existingItems)
@@ -2295,7 +2309,7 @@ export async function duplicateSalesOrder(
       const hash = payloadHash({ duplicateOf: id });
       if (input.idempotencyKey) {
         const existing = (await tx.query(
-          `select id, payload_hash from public.sales_orders
+          `select id, payload_hash from public.sales_orders_operational
            where company_id=$1 and idempotency_key=$2`,
           [ctx.companyId, input.idempotencyKey])).rows[0] as any;
         if (existing) {
@@ -2327,7 +2341,7 @@ export async function duplicateSalesOrder(
          values ($1,$2,'orcamento','orcamento_rascunho','duplicado',
            $3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
            $19,$20,$21,$22,$23,$24,$24)
-         returning *`,
+         returning id`,
         [ctx.companyId, source.customer_id, source.fulfillment,
           source.scheduled_start_at, source.scheduled_end_at,
           source.customer_address_id, source.subtotal_amount,
@@ -2421,7 +2435,7 @@ export async function completeSalesOrderStock(
       const order = await requireOrderTx(tx, ctx, id);
       if (input.idempotencyKey) {
         const prior = (await tx.query(
-          `select event_type from public.sales_order_events
+          `select event_type from public.sales_order_events_operational
            where company_id=$1 and sales_order_id=$2
              and idempotency_key=$3`,
           [ctx.companyId, id, input.idempotencyKey])).rows[0] as any;

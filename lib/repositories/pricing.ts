@@ -590,7 +590,7 @@ async function loadVariantRow(tx: Tx, ctx: Ctx, variantId: string) {
   const row = (await tx.query(
     `select v.*, p.name as product_name, p.status as product_status,
        p.product_type, p.category_id, c.name as category_name
-     from public.product_variants v
+     from public.product_variants_operational v
      join public.products p on p.company_id=v.company_id and p.id=v.product_id
      left join public.categories c on c.company_id=p.company_id and c.id=p.category_id
      where v.company_id=$1 and v.id=$2 and v.deleted_at is null and p.deleted_at is null`,
@@ -604,7 +604,7 @@ async function loadVariantRow(tx: Tx, ctx: Ctx, variantId: string) {
 
 async function eligibleVariantIdsTx(tx: Tx, ctx: Ctx): Promise<string[]> {
   const rows = (await tx.query(
-    `select v.id from public.product_variants v
+    `select v.id from public.product_variants_operational v
      join public.products p on p.company_id=v.company_id and p.id=v.product_id
      where v.company_id=$1 and v.deleted_at is null and v.is_active
        and p.deleted_at is null and p.status <> 'inativo'
@@ -626,7 +626,7 @@ async function versionMeta(
 ): Promise<RecipeMeta | null> {
   const v = (await tx.query(
     `select v.*, r.name as recipe_name, r.deleted_at as recipe_deleted_at
-     from public.recipe_versions v
+     from public.recipe_versions_operational v
      join public.recipes r on r.company_id=v.company_id and r.id=v.recipe_id
      where v.company_id=$1 and v.id=$2`, [ctx.companyId, versionId])).rows[0] as any;
   if (!v || v.recipe_deleted_at) return null;
@@ -661,14 +661,14 @@ async function resolveVariantRecipe(
     return { link, recipe: meta };
   }
   const published = (await tx.query(
-    `select id from public.recipe_versions
+    `select id from public.recipe_versions_operational
      where company_id=$1 and recipe_id=$2 and status='publicada'
      order by version_number desc limit 1`,
     [ctx.companyId, link.recipe_id])).rows[0] as any;
   if (published) return { link, recipe: await versionMeta(tx, ctx, published.id) };
   if (!allowDraft) return { link, recipe: null };
   const latest = (await tx.query(
-    `select id from public.recipe_versions
+    `select id from public.recipe_versions_operational
      where company_id=$1 and recipe_id=$2
      order by version_number desc limit 1`,
     [ctx.companyId, link.recipe_id])).rows[0] as any;
@@ -976,7 +976,7 @@ async function loadResaleCostBasisTx(
             coalesce(b.average_unit_cost, 0) as average_unit_cost,
             coalesce(b.qty_on_hand, 0) as qty_on_hand
      from public.stock_items s
-     left join public.stock_item_balances b
+     left join public.stock_item_balances_operational b
        on b.company_id = s.company_id and b.stock_item_id = s.id
      where s.company_id = $1 and s.product_variant_id = $2
        and s.deleted_at is null`,
@@ -987,7 +987,7 @@ async function loadResaleCostBasisTx(
     `select si.purchase_qty, si.purchase_unit_code, si.purchase_price,
             sup.name as supplier_name
      from public.supplier_items si
-     join public.suppliers sup
+     join public.suppliers_operational sup
        on sup.company_id = si.company_id and sup.id = si.supplier_id
       and sup.deleted_at is null and sup.is_active
      where si.company_id = $1 and si.stock_item_id = $2
@@ -1016,7 +1016,7 @@ async function loadResaleCostBasisTx(
              supplierName: null };
   }
   const lot = (await tx.query(
-    `select acquisition_unit_cost from public.stock_lots
+    `select acquisition_unit_cost from public.stock_lots_operational
      where company_id = $1 and stock_item_id = $2
        and acquisition_unit_cost > 0
      order by received_at desc, created_at desc limit 1`,
@@ -1415,7 +1415,7 @@ export async function simulateRecipePricing(
       }
     } else {
       const version = (await tx.query(
-        `select id from public.recipe_versions
+        `select id from public.recipe_versions_operational
          where company_id=$1 and recipe_id=$2
          order by (status='publicada') desc, version_number desc limit 1`,
         [ctx.companyId, recipeId])).rows[0] as any;
@@ -1663,12 +1663,12 @@ export async function listVariantPriceHistory(
     requireCommercial(tx); // matriz: histórico de preços
     await loadVariantRow(tx, ctx, variantId);
     const total = Number((await tx.query(
-      `select count(*) total from public.product_variant_price_history
+      `select count(*) total from public.product_variant_price_history_operational
        where company_id=$1 and product_variant_id=$2`,
       [ctx.companyId, variantId])).rows[0].total);
     const rows = (await tx.query(
       `select h.*, s.reason as snapshot_reason
-       from public.product_variant_price_history h
+       from public.product_variant_price_history_operational h
        left join public.pricing_snapshots s
          on s.company_id=h.company_id and s.id=h.pricing_snapshot_id
        where h.company_id=$1 and h.product_variant_id=$2
@@ -1758,7 +1758,7 @@ async function pricingReportRowsTx(
     where += ` and p.category_id=$${params.length}`;
   }
   const variants = (await tx.query(
-    `select v.id from public.product_variants v
+    `select v.id from public.product_variants_operational v
      join public.products p on p.company_id=v.company_id and p.id=v.product_id
      where ${where} order by p.name, v.sort_order, v.name`, params)).rows as any[];
 
@@ -2090,7 +2090,7 @@ const reviewSelect = `
   select r.*, v.name as variant_name, v.product_id, p.name as product_name,
     v.price_override as live_current_price
   from public.pricing_reviews r
-  join public.product_variants v
+  join public.product_variants_operational v
     on v.company_id=r.company_id and v.id=r.product_variant_id
   join public.products p on p.company_id=v.company_id and p.id=v.product_id`;
 
@@ -2272,7 +2272,7 @@ export async function captureIngredientImpactTx(
 ): Promise<{ variantIds: string[]; before: Map<string, PricingStateCapture> }> {
   const versionStatus = new Map<string, string>();
   for (const v of (await tx.query(
-    `select id, status from public.recipe_versions where company_id=$1`,
+    `select id, status from public.recipe_versions_operational where company_id=$1`,
     [ctx.companyId])).rows as any[]) {
     versionStatus.set(v.id, v.status);
   }
@@ -2306,12 +2306,12 @@ export async function captureIngredientImpactTx(
   const links = (await tx.query(
     `select v.id as variant_id, l.recipe_id, l.recipe_version_id,
        pv.id as published_version_id
-     from public.product_variants v
+     from public.product_variants_operational v
      join public.products p on p.company_id=v.company_id and p.id=v.product_id
      join public.product_variant_recipes l
        on l.company_id=v.company_id and l.product_variant_id=v.id
       and l.is_primary and l.deleted_at is null
-     left join public.recipe_versions pv
+     left join public.recipe_versions_operational pv
        on pv.company_id=l.company_id and pv.recipe_id=l.recipe_id
       and pv.status='publicada'
      where v.company_id=$1 and v.deleted_at is null and v.is_active
@@ -2336,7 +2336,7 @@ export async function variantIdsForRecipePublishTx(
   tx: Tx, ctx: Ctx, recipeId: string,
 ): Promise<string[]> {
   const rows = (await tx.query(
-    `select v.id from public.product_variants v
+    `select v.id from public.product_variants_operational v
      join public.products p on p.company_id=v.company_id and p.id=v.product_id
      join public.product_variant_recipes l
        on l.company_id=v.company_id and l.product_variant_id=v.id

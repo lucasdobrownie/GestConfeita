@@ -4,7 +4,9 @@ import { Dec } from "@/lib/domain/decimal";
 import { convertQtyDec } from "@/lib/domain/recipe-cost";
 import { ApiError } from "@/lib/validation";
 import { formatDocument, validateDocument } from "@/lib/domain/stock";
-import { capsOf, resolveMatrix } from "@/lib/repositories/permissions";
+import {
+  capsOf, rereadRowTx, resolveMatrix,
+} from "@/lib/repositories/permissions";
 export { requireFinancial, requireCosts }
   from "@/lib/repositories/permissions";
 import { readStorageFile } from "@/lib/storage/local";
@@ -159,9 +161,9 @@ const supplierSelect = `
         and si.deleted_at is null) as items_count,
     pc.name as primary_contact_name, pc.phone as primary_contact_phone,
     pc.whatsapp as primary_contact_whatsapp, pc.email as primary_contact_email
-  from public.suppliers s
+  from public.suppliers_operational s
   left join lateral (
-    select * from public.supplier_contacts c
+    select * from public.supplier_contacts_operational c
     where c.company_id = s.company_id and c.supplier_id = s.id
       and c.deleted_at is null
     order by c.is_primary desc, c.created_at limit 1
@@ -180,7 +182,7 @@ export async function listSuppliers(db: Database, ctx: Ctx, o: { q: string; page
            or coalesce(s.trade_name,'') ilike $2
            ${docSearch})`;
     const res = await paged<any>(tx,
-      `select count(*) total from public.suppliers s where ${where}`,
+      `select count(*) total from public.suppliers_operational s where ${where}`,
       `${supplierSelect} where ${where} order by s.name limit $4 offset $5`,
       [ctx.companyId, `%${o.q}%`, digits], o.page, o.pageSize);
     return { ...res, items: res.items.map(shapeSupplier), role };
@@ -193,7 +195,7 @@ async function supplierDetailTx(tx: Tx, ctx: Ctx, id: string) {
     [ctx.companyId, id])).rows[0] as any;
   if (!row) return null;
   const contacts = (await tx.query(
-    `select * from public.supplier_contacts
+    `select * from public.supplier_contacts_operational
      where company_id=$1 and supplier_id=$2 and deleted_at is null
      order by is_primary desc, created_at`,
     [ctx.companyId, id])).rows;
@@ -216,24 +218,22 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
       requireWrite(await roleOf(tx, ctx));
       // Matriz: member edita fornecedor com documento mascarado;
       // máscara/vazio preserva documento e inscrição gravados.
-      let effectiveDocument = data.document ?? null;
-      let effectiveStateRegistration = data.stateRegistration ?? null;
-      if (id && !capsOf(tx)?.personalData
-        && (!effectiveDocument || effectiveDocument.includes("*")
-          || !effectiveStateRegistration)) {
-        const cur = (await tx.query(
-          `select document, state_registration from public.suppliers
-           where company_id=$1 and id=$2 and deleted_at is null`,
-          [ctx.companyId, id])).rows[0] as any;
-        if (!effectiveDocument || effectiveDocument.includes("*")) {
-          effectiveDocument = cur?.document ?? null;
-        }
-        if (!effectiveStateRegistration) {
-          effectiveStateRegistration = cur?.state_registration ?? null;
-        }
-      }
+      // GestConfeita 2.7: preservar é não tocar nas colunas
+      // no UPDATE (valor real ilegível na base/view) — nunca
+      // regravar a máscara por cima do documento real.
+      const preserveDocument = Boolean(id
+        && !capsOf(tx)?.personalData
+        && (!data.document || String(data.document).includes("*")));
+      const preserveStateRegistration = Boolean(id
+        && !capsOf(tx)?.personalData && !data.stateRegistration);
+      const effectiveStateRegistration =
+        data.stateRegistration ?? null;
       // Documento: formato + dígitos verificadores no servidor (domínio).
-      const doc = validateDocument(effectiveDocument, data.personType ?? null);
+      const doc = preserveDocument
+        ? { valid: true, normalized: null,
+            personType: data.personType ?? null, error: undefined }
+        : validateDocument(data.document ?? null,
+            data.personType ?? null);
       if (!doc.valid)
         throw new ApiError(400, "documento_invalido", doc.error);
       const zipDigits = data.addressZip
@@ -241,11 +241,12 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
       if (zipDigits && zipDigits.length !== 8)
         throw new ApiError(400, "cep_invalido", "CEP deve ter 8 dígitos.");
       if (doc.normalized) {
-        const dup = (await tx.query(
-          `select id from public.suppliers
-           where company_id=$1 and document=$2 and deleted_at is null
-             and ($3::uuid is null or id <> $3)`,
-          [ctx.companyId, doc.normalized, id ?? null])).rows[0];
+        // 2.7: busca exata por documento é a função definer
+        // da 045 (documento mascarado na view operacional).
+        const dupRows = (await tx.query(
+          `select * from app.find_suppliers_by_document($1, $2)`,
+          [ctx.companyId, doc.normalized])).rows as any[];
+        const dup = dupRows.find((r) => r.id !== id);
         if (dup) throw new ApiError(409, "documento_duplicado",
           "Já existe fornecedor com este CPF/CNPJ nesta empresa.");
       }
@@ -268,17 +269,29 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
         phone,email,notes,is_active`;
       let row: any;
       if (id) {
-        const sets = cols.split(",").map((c, i) => `${c.trim()}=$${i + 3}`).join(",");
+        const preserveCols = new Set<string>();
+        if (preserveDocument) {
+          preserveCols.add("document");
+          preserveCols.add("person_type");
+        }
+        if (preserveStateRegistration)
+          preserveCols.add("state_registration");
+        const entries = cols.split(",")
+          .map((c, i) => ({ c: c.trim(), v: vals[i] }))
+          .filter((e) => !preserveCols.has(e.c));
+        const sets = entries
+          .map((e, i) => `${e.c}=$${i + 3}`).join(",");
         row = (await tx.query(
           `update public.suppliers set ${sets}
-           where company_id=$1 and id=$2 and deleted_at is null returning *`,
-          [ctx.companyId, id, ...vals])).rows[0];
+           where company_id=$1 and id=$2 and deleted_at is null returning id`,
+          [ctx.companyId, id,
+            ...entries.map((e) => e.v)])).rows[0];
         if (!row) throw new ApiError(404, "nao_encontrado");
       } else {
         const placeholders = vals.map((_, i) => `$${i + 2}`).join(",");
         row = (await tx.query(
           `insert into public.suppliers(company_id,${cols})
-           values ($1,${placeholders}) returning *`,
+           values ($1,${placeholders}) returning id`,
           [ctx.companyId, ...vals])).rows[0];
       }
       if (data.contacts !== undefined) {
@@ -299,7 +312,8 @@ export async function saveSupplier(db: Database, ctx: Ctx, data: any, id?: strin
         }
       }
       await audit(tx, ctx, id ? "update" : "create", "suppliers", row.id,
-        { name: data.name, document: doc.normalized,
+        { name: data.name,
+          hasDocument: Boolean(doc.normalized),
           contacts: data.contacts?.length });
       return supplierDetailTx(tx, ctx, row.id);
     });
@@ -315,11 +329,11 @@ export async function deleteSupplier(db: Database, ctx: Ctx, id: string) {
       `select
          (select count(*) from public.supplier_items
            where company_id=$1 and supplier_id=$2 and deleted_at is null)
-         + (select count(*) from public.stock_lots
+         + (select count(*) from public.stock_lots_operational
              where company_id=$1 and supplier_id=$2)
-         + (select count(*) from public.purchase_orders
+         + (select count(*) from public.purchase_orders_operational
              where company_id=$1 and supplier_id=$2)
-         + (select count(*) from public.goods_receipts
+         + (select count(*) from public.goods_receipts_operational
              where company_id=$1 and supplier_id=$2) as total`,
       [ctx.companyId, id])).rows[0] as any;
     if (Number(used.total) > 0)
@@ -346,7 +360,7 @@ async function supplierItemsTx(tx: Tx, ctx: Ctx, supplierId: string) {
        on s.company_id = si.company_id and s.id = si.stock_item_id
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join public.product_variants_operational v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -370,7 +384,7 @@ export async function listSupplierItems(db: Database, ctx: Ctx, supplierId: stri
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const exists = (await tx.query(
-      `select id from public.suppliers
+      `select id from public.suppliers_operational
        where company_id=$1 and id=$2 and deleted_at is null`,
       [ctx.companyId, supplierId])).rows[0];
     if (!exists) throw new ApiError(404, "nao_encontrado");
@@ -386,7 +400,7 @@ export async function saveSupplierItem(
     return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const supplier = (await tx.query(
-        `select id, is_active from public.suppliers
+        `select id, is_active from public.suppliers_operational
          where company_id=$1 and id=$2 and deleted_at is null`,
         [ctx.companyId, supplierId])).rows[0] as any;
       if (!supplier) throw new ApiError(404, "nao_encontrado");
@@ -479,7 +493,7 @@ const ingredientSelect = `
   left join lateral (select * from public.ingredient_price_history h where h.company_id=i.company_id and h.ingredient_id=i.id and h.deleted_at is null
     and h.valid_from <= now() and (h.valid_to is null or h.valid_to > now())
     order by h.valid_from desc, h.created_at desc limit 1) ph on true
-  left join public.suppliers s on s.company_id=i.company_id and s.id=ph.supplier_id`;
+  left join public.suppliers_operational s on s.company_id=i.company_id and s.id=ph.supplier_id`;
 function shapeIngredient(r: any) {
   return { ...r, density_g_per_ml: num(r.density_g_per_ml), unit_cost_base: num(r.unit_cost_base), purchase_qty: num(r.purchase_qty), purchase_price: num(r.purchase_price) };
 }
@@ -665,14 +679,14 @@ export async function deleteIngredient(db: Database, ctx: Ctx, id: string) {
     // Fase 2: ingrediente em ficha (rascunho/publicada) não exclui — desative.
     const used = await tx.query(`select count(*) total from public.recipe_items i
       join public.recipe_sections s on s.company_id=i.company_id and s.id=i.section_id
-      join public.recipe_versions v on v.company_id=s.company_id and v.id=s.recipe_version_id
+      join public.recipe_versions_operational v on v.company_id=s.company_id and v.id=s.recipe_version_id
       where i.company_id=$1 and i.ingredient_id=$2 and v.status in ('rascunho','publicada')`, [ctx.companyId, id]);
     if (Number((used.rows[0] as any).total) > 0) throw new ApiError(409, "ingrediente_em_uso", "Ingrediente usado em ficha técnica (rascunho ou publicada): remova das fichas ou apenas desative o cadastro.");
     // Fase 4: movimentação de estoque ou vínculo com fornecedor também
     // impede excluir (histórico/livro-razão preservados) — desative.
     const stockUsed = await tx.query(`select
       (select count(*) from public.stock_items s
-        join public.stock_movement_lines l
+        join public.stock_movement_lines_operational l
           on l.company_id=s.company_id and l.stock_item_id=s.id
         where s.company_id=$1 and s.ingredient_id=$2)
       + (select count(*) from public.stock_items s
@@ -698,11 +712,11 @@ async function productDetail(tx: Tx, ctx: Ctx, id: string) {
   const p = (await tx.query(`select p.*, c.name as category_name from public.products p left join public.categories c on c.company_id=p.company_id and c.id=p.category_id where p.company_id=$1 and p.id=$2 and p.deleted_at is null`, [ctx.companyId, id])).rows[0] as any;
   if (!p) return null;
   const flavors = (await tx.query(`select f.id, f.name from public.product_flavors pf join public.flavors f on f.company_id=pf.company_id and f.id=pf.flavor_id where pf.company_id=$1 and pf.product_id=$2 order by f.name`, [ctx.companyId, id])).rows;
-  const variants = (await tx.query(`select v.*, f.name as flavor_name from public.product_variants v left join public.flavors f on f.company_id=v.company_id and f.id=v.flavor_id where v.company_id=$1 and v.product_id=$2 and v.deleted_at is null order by v.sort_order, v.name`, [ctx.companyId, id])).rows
+  const variants = (await tx.query(`select v.*, f.name as flavor_name from public.product_variants_operational v left join public.flavors f on f.company_id=v.company_id and f.id=v.flavor_id where v.company_id=$1 and v.product_id=$2 and v.deleted_at is null order by v.sort_order, v.name`, [ctx.companyId, id])).rows
     .map((v: any) => ({ ...v, net_weight_g: num(v.net_weight_g), yield_qty: num(v.yield_qty), price_override: num(v.price_override),
       target_markup_pct: num(v.target_markup_pct), targetMarkupPct: num(v.target_markup_pct),
       pricingPaymentMethodId: v.pricing_payment_method_id ?? null }));
-  const images = (await tx.query(`select id, storage_path, alt_text, mime_type, size_bytes, sort_order, is_primary from public.product_images where company_id=$1 and product_id=$2 and deleted_at is null order by sort_order, created_at`, [ctx.companyId, id])).rows;
+  const images = (await tx.query(`select id, alt_text, mime_type, size_bytes, sort_order, is_primary from public.product_images_operational where company_id=$1 and product_id=$2 and deleted_at is null order by sort_order, created_at`, [ctx.companyId, id])).rows;
   return { ...p, net_weight_g: num(p.net_weight_g), yield_qty: num(p.yield_qty), flavors, variants, images };
 }
 export async function listProducts(db: Database, ctx: Ctx, o: { q: string; page: number; pageSize: number; categoryId?: string; status?: string }) {
@@ -748,7 +762,7 @@ export async function saveProduct(db: Database, ctx: Ctx, data: any, id?: string
       const existingVariants = new Map<string, any>();
       if (id) {
         for (const ev of (await tx.query(
-          `select id, price_override from public.product_variants
+          `select id, price_override from public.product_variants_operational
            where company_id=$1 and product_id=$2`, [ctx.companyId, row.id])).rows as any[]) {
           existingVariants.set(ev.id, ev);
         }
@@ -797,10 +811,10 @@ export async function saveProduct(db: Database, ctx: Ctx, data: any, id?: string
         keepIds.push(vr.id);
       }
       const removingWithStock = await tx.query(`select count(*) total
-        from public.product_variants v
+        from public.product_variants_operational v
         join public.stock_items s
           on s.company_id=v.company_id and s.product_variant_id=v.id
-        join public.stock_movement_lines l
+        join public.stock_movement_lines_operational l
           on l.company_id=s.company_id and l.stock_item_id=s.id
         where v.company_id=$1 and v.product_id=$2 and v.deleted_at is null
           and not (v.id = any($3::uuid[]))`, [ctx.companyId, row.id, keepIds]);
@@ -818,14 +832,14 @@ export async function deleteProduct(db: Database, ctx: Ctx, id: string) {
     requireAdmin(await roleOf(tx, ctx));
     // Fase 2: produto com variação vinculada a ficha não exclui.
     const used = await tx.query(`select count(*) total from public.product_variant_recipes l
-      join public.product_variants v on v.company_id=l.company_id and v.id=l.product_variant_id
+      join public.product_variants_operational v on v.company_id=l.company_id and v.id=l.product_variant_id
       where l.company_id=$1 and v.product_id=$2 and l.deleted_at is null`, [ctx.companyId, id]);
     if (Number((used.rows[0] as any).total) > 0) throw new ApiError(409, "produto_em_uso", "Produto com ficha técnica vinculada a uma variação: desvincule a receita antes de excluir.");
     const stockUsed = await tx.query(`select count(*) total
-      from public.product_variants v
+      from public.product_variants_operational v
       join public.stock_items s
         on s.company_id=v.company_id and s.product_variant_id=v.id
-      join public.stock_movement_lines l
+      join public.stock_movement_lines_operational l
         on l.company_id=s.company_id and l.stock_item_id=s.id
       where v.company_id=$1 and v.product_id=$2`, [ctx.companyId, id]);
     if (Number((stockUsed.rows[0] as any).total) > 0) throw new ApiError(409, "produto_em_uso", "Produto com movimentação de estoque em variação: apenas desative o cadastro.");
@@ -844,11 +858,16 @@ export async function addProductImage(db: Database, ctx: Ctx, productId: string,
       requireWrite(await roleOf(tx, ctx));
       const exists = await tx.query(`select id from public.products where company_id=$1 and id=$2 and deleted_at is null`, [ctx.companyId, productId]);
       if (!exists.rows.length) throw new ApiError(404, "nao_encontrado");
-      const count = Number((await tx.query<{ total: string }>(`select count(*) total from public.product_images where company_id=$1 and product_id=$2 and deleted_at is null`, [ctx.companyId, productId])).rows[0].total);
-      const row = (await tx.query(`insert into public.product_images(company_id,product_id,storage_path,alt_text,mime_type,size_bytes,sort_order,is_primary) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
-        [ctx.companyId, productId, img.storagePath, img.altText ?? null, img.mimeType, img.sizeBytes, count, count === 0])).rows[0];
-      await audit(tx, ctx, "create", "product_images", (row as any).id, { productId });
-      return row;
+      const count = Number((await tx.query<{ total: string }>(`select count(*) total from public.product_images_operational where company_id=$1 and product_id=$2 and deleted_at is null`, [ctx.companyId, productId])).rows[0].total);
+      const inserted = (await tx.query(`insert into public.product_images(company_id,product_id,storage_path,alt_text,mime_type,size_bytes,sort_order,is_primary) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
+        [ctx.companyId, productId, img.storagePath, img.altText ?? null, img.mimeType, img.sizeBytes, count, count === 0])).rows[0] as any;
+      // 2.7: relê pela view operacional, sem caminho de
+      // storage no shape retornado.
+      const row = await rereadRowTx(
+        tx, ctx, "product_images", inserted.id);
+      await audit(tx, ctx, "create", "product_images", row.id, { productId });
+      const { storage_path: _storagePath, ...safeRow } = row;
+      return safeRow;
     });
   } catch (e) { if (e instanceof ApiError) throw e; mapDbError(e); }
 }
@@ -857,14 +876,25 @@ export async function getImage(db: Database, ctx: Ctx, imageId: string) {
     await roleOf(tx, ctx);
     // Foto de produto OU de ficha técnica (Fase 2), sempre da empresa do contexto.
     const row = (await tx.query(
-      `select *, 'produto' as image_kind from public.product_images where company_id=$1 and id=$2 and deleted_at is null
+      `select *, 'produto' as image_kind from public.product_images_operational where company_id=$1 and id=$2 and deleted_at is null
        union all
-       select *, 'receita' as image_kind from public.recipe_images where company_id=$1 and id=$2 and deleted_at is null
+       select *, 'receita' as image_kind from public.recipe_images_operational where company_id=$1 and id=$2 and deleted_at is null
        limit 1`, [ctx.companyId, imageId])).rows[0] as any;
     if (!row) throw new ApiError(404, "nao_encontrado");
     // Matriz: caminho interno de storage não sai para
     // member/viewer; a rota usa os bytes lidos aqui. Foto de
     // produto/ficha é operacional (viewer também consulta).
-    return { ...row, bytes: readStorageFile(row.storage_path) };
+    // GestConfeita 2.7: o caminho real vem só da função
+    // definer da 045 (view operacional mascara storage_path).
+    const pathRow = (await tx.query(
+      `select app.image_storage_path($1, $2, $3) as storage_path`,
+      [ctx.companyId,
+       row.image_kind === "produto" ? "product" : "recipe",
+       imageId])).rows[0] as any;
+    if (!pathRow?.storage_path)
+      throw new ApiError(404, "nao_encontrado");
+    const { storage_path: _storagePath, ...safeRow } = row;
+    return { ...safeRow,
+      bytes: readStorageFile(pathRow.storage_path) };
   });
 }

@@ -306,9 +306,9 @@ const ALLOCATION_SELECT = `
   from public.production_order_allocations a
   join public.production_demands d
     on d.company_id=a.company_id and d.id=a.demand_id
-  left join public.sales_orders o
+  left join public.sales_orders_operational o
     on o.company_id=a.company_id and o.id=a.sales_order_id
-  left join public.customers c
+  left join public.customers_operational c
     on c.company_id=o.company_id and c.id=o.customer_id`;
 
 function shapeAllocationRow(r: any, now: Date, timezone: string) {
@@ -381,7 +381,7 @@ async function orderDetailTx(
   if (row.recipe_id && row.recipe_version_id) {
     const version = (await tx.query(
       `select rv.*, r.name as recipe_name
-       from public.recipe_versions rv
+       from public.recipe_versions_operational rv
        join public.recipes r
          on r.company_id=rv.company_id and r.id=rv.recipe_id
        where rv.company_id=$1 and rv.recipe_id=$2 and rv.id=$3`,
@@ -429,7 +429,7 @@ async function orderDetailTx(
        on o.company_id=i.company_id and o.id=i.production_order_id
      left join public.production_orders g
        on g.company_id=i.company_id and g.id=i.generated_order_id
-     left join public.sales_orders so
+     left join public.sales_orders_operational so
        on so.company_id=i.company_id and so.id=i.sales_order_id
      left join public.profiles p on p.id=i.created_by
      where i.company_id=$1 and i.production_order_id=$2
@@ -626,7 +626,26 @@ async function buildChecklistTx(
 ): Promise<{ source: string; templateId: string | null;
   steps: StepInput[] }> {
   let template: any = null;
-  if (explicitTemplateId) {
+  if (ctx.actorKind === "loja") {
+    // Loja não lê templates base (046): resolução por função
+    // escopada; categoria do produto ela lê do catálogo.
+    let categoryId: string | null = null;
+    if (!explicitTemplateId && demand.product_id) {
+      const product = (await tx.query(
+        `select category_id from public.products
+         where company_id=$1 and id=$2`,
+        [ctx.companyId, demand.product_id])).rows[0] as any;
+      categoryId = product?.category_id ?? null;
+    }
+    template = (await tx.query(
+      `select id from app.resolve_checklist_template($1,$2,$3,$4)`,
+      [ctx.companyId, explicitTemplateId ?? null,
+       demand.recipe_id ?? null, categoryId])).rows[0] as any;
+    if (explicitTemplateId && !template) {
+      throw new ApiError(400, "modelo_checklist_invalido",
+        "Modelo de checklist não encontrado ou inativo nesta empresa.");
+    }
+  } else if (explicitTemplateId) {
     template = (await tx.query(
       `select * from public.production_checklist_templates
        where company_id=$1 and id=$2 and deleted_at is null
@@ -663,8 +682,11 @@ async function buildChecklistTx(
   }
   if (template) {
     const steps = (await tx.query(
-      `select * from public.production_checklist_template_steps
-       where company_id=$1 and template_id=$2 order by sort_order`,
+      ctx.actorKind === "loja"
+        ? `select * from app.checklist_template_steps($1,$2)`
+        : `select * from public.production_checklist_template_steps
+             where company_id=$1 and template_id=$2
+             order by sort_order`,
       [ctx.companyId, template.id])).rows as any[];
     if (steps.length > 0) {
       return {
@@ -813,7 +835,7 @@ export async function createProductionOrdersTx(
   const demandRows = (await tx.query(
     `select d.*, o.status as sales_order_status
      from public.production_demands d
-     left join public.sales_orders o
+     left join public.sales_orders_operational o
        on o.company_id=d.company_id and o.id=d.sales_order_id
      where d.company_id=$1 and d.id = any($2::uuid[])
      for update of d`, [ctx.companyId, demandIds])).rows as any[];
@@ -905,7 +927,7 @@ export async function createProductionOrdersTx(
   const recipeTimes = representative.recipe_version_id
     ? (await tx.query(
       `select prep_minutes, oven_minutes, rest_minutes, labor_minutes
-       from public.recipe_versions where company_id=$1 and id=$2`,
+       from public.recipe_versions_operational where company_id=$1 and id=$2`,
       [ctx.companyId, representative.recipe_version_id]))
       .rows[0] as any
     : null;
@@ -1974,7 +1996,7 @@ export async function actionProductionOrder(
               ctx.userId, now.toISOString()]);
           if (allocation.sales_order_id) {
             const salesRow = (await tx.query(
-              `select status from public.sales_orders
+              `select status from public.sales_orders_operational
                where company_id=$1 and id=$2`,
               [ctx.companyId, allocation.sales_order_id]))
               .rows[0] as any;
@@ -2324,9 +2346,9 @@ async function unallocatedDemandsTx(
        o.status as order_status, o.scheduled_start_at,
        o.customer_snapshot, c.name as live_customer_name
      from public.production_demands d
-     left join public.sales_orders o
+     left join public.sales_orders_operational o
        on o.company_id=d.company_id and o.id=d.sales_order_id
-     left join public.customers c
+     left join public.customers_operational c
        on c.company_id=o.company_id and c.id=o.customer_id
      where d.company_id=$1 and d.is_current
        and d.status in ('pendente','planejada','em_producao',
@@ -2723,7 +2745,7 @@ const MANUAL_OPTION_SELECT = `
     s.id as stock_item_id, s.base_unit_code,
     s.track_stock, s.is_active as stock_is_active,
     s.lot_tracking
-  from public.product_variants v
+  from public.product_variants_operational v
   join public.products p
     on p.company_id=v.company_id and p.id=v.product_id
   left join public.flavors f
@@ -2736,7 +2758,7 @@ const MANUAL_OPTION_SELECT = `
     on r.company_id=link.company_id and r.id=link.recipe_id
    and r.deleted_at is null and r.status='ativa'
   join lateral (
-    select rv2.* from public.recipe_versions rv2
+    select rv2.* from public.recipe_versions_operational rv2
     where rv2.company_id=link.company_id
       and rv2.recipe_id=link.recipe_id
       and rv2.status='publicada'

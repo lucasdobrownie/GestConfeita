@@ -248,7 +248,8 @@ export async function commercialAnalytics(
       "and scope='produto' and deleted_at is null");
     const product = await check(f.productId, "products",
       "and deleted_at is null");
-    const customer = await check(f.customerId, "customers",
+    const customer = await check(f.customerId,
+      "customers_operational",
       "and deleted_at is null");
     const filters: FilterState = {
       categoryId: category.id, categoryValid: category.valid,
@@ -305,7 +306,7 @@ export async function commercialAnalytics(
              filter (where o.scheduled_end_at is not null
                and o.delivered_at > o.scheduled_end_at)
              as median_delay_minutes
-         from public.sales_orders o
+         from public.sales_orders_operational o
          where o.company_id=$1 and o.document_kind='encomenda'
            and o.status='entregue' and o.deleted_at is null
            and ${inRange("o.delivered_at")}${customerCond(p)}`,
@@ -319,7 +320,7 @@ export async function commercialAnalytics(
       const confirmed = (await tx.query(
         `with first_conf as (
            select sales_order_id, min(created_at) as at
-           from public.sales_order_events
+           from public.sales_order_events_operational
            where company_id=$1
              and (event_type in ('confirmado','sinal_dispensado')
                or (to_status='confirmado'
@@ -328,7 +329,7 @@ export async function commercialAnalytics(
          select count(*) as confirmed_count,
            coalesce(sum(o.total_amount),0) as confirmed_total
          from first_conf fc
-         join public.sales_orders o
+         join public.sales_orders_operational o
            on o.company_id=$1 and o.id=fc.sales_order_id
          where o.document_kind='encomenda' and o.deleted_at is null
            and ${inRange("fc.at")}${customerCond(p)}`,
@@ -340,7 +341,7 @@ export async function commercialAnalytics(
       const quotes = (await tx.query(
         `with first_emit as (
            select sales_order_id, min(created_at) as at
-           from public.sales_order_events
+           from public.sales_order_events_operational
            where company_id=$1 and event_type='emitido'
            group by sales_order_id),
          cohort as (
@@ -352,7 +353,7 @@ export async function commercialAnalytics(
                when o.status='cancelado' then 'cancelado'
                else 'aberto' end as outcome
            from first_emit fe
-           join public.sales_orders o
+           join public.sales_orders_operational o
              on o.company_id=$1 and o.id=fe.sales_order_id
            where o.deleted_at is null
              and o.quote_number is not null
@@ -366,13 +367,13 @@ export async function commercialAnalytics(
       const cancelled = (await tx.query(
         `with first_cancel as (
            select sales_order_id, min(created_at) as at
-           from public.sales_order_events
+           from public.sales_order_events_operational
            where company_id=$1 and event_type='cancelado'
            group by sales_order_id)
          select count(*) as cancelled_count,
            coalesce(sum(o.total_amount),0) as cancelled_total
          from first_cancel fc
-         join public.sales_orders o
+         join public.sales_orders_operational o
            on o.company_id=$1 and o.id=fc.sales_order_id
          where o.document_kind='encomenda' and o.deleted_at is null
            and ${inRange("fc.at")}${customerCond(p)}`,
@@ -381,7 +382,7 @@ export async function commercialAnalytics(
       p = params(base);
       const customers = (await tx.query(
         `select
-           (select count(*) from public.customers cu
+           (select count(*) from public.customers_operational cu
              where cu.company_id=$1 and cu.deleted_at is null
                and cu.anonymized_at is null
                and ${inRange("cu.created_at")}
@@ -394,7 +395,7 @@ export async function commercialAnalytics(
               select o.customer_id,
                 min((o.delivered_at at time zone $4)::date)
                   as first_day
-              from public.sales_orders o
+              from public.sales_orders_operational o
               where o.company_id=$1
                 and o.document_kind='encomenda'
                 and o.status='entregue' and o.deleted_at is null
@@ -406,7 +407,7 @@ export async function commercialAnalytics(
                  : " and false")
                : ""}) as first_purchase,
            (select count(distinct o.customer_id)
-             from public.sales_orders o
+             from public.sales_orders_operational o
              where o.company_id=$1
                and o.document_kind='encomenda'
                and o.status='entregue' and o.deleted_at is null
@@ -421,7 +422,7 @@ export async function commercialAnalytics(
       const byOrigin = (await tx.query(
         `with first_conf as (
            select sales_order_id, min(created_at) as at
-           from public.sales_order_events
+           from public.sales_order_events_operational
            where company_id=$1
              and (event_type in ('confirmado','sinal_dispensado')
                or (to_status='confirmado'
@@ -432,7 +433,7 @@ export async function commercialAnalytics(
              and ${inRange("o.delivered_at")}) as delivered_count,
            count(*) filter (where fc.at is not null
              and ${inRange("fc.at")}) as confirmed_count
-         from public.sales_orders o
+         from public.sales_orders_operational o
          left join first_conf fc on fc.sales_order_id = o.id
          where o.company_id=$1 and o.document_kind='encomenda'
            and o.deleted_at is null${customerCond(p)}
@@ -458,7 +459,7 @@ export async function commercialAnalytics(
     const statusRows = (await tx.query(
       `select o.document_kind, o.status, count(*) as qty,
          coalesce(sum(o.total_amount),0) as total
-       from public.sales_orders o
+       from public.sales_orders_operational o
        where o.company_id=$1 and o.deleted_at is null
          ${customerCond(p)}${statusCond}
        group by o.document_kind, o.status
@@ -480,7 +481,7 @@ export async function commercialAnalytics(
          count(*) filter (where
            coalesce(o.scheduled_end_at, o.scheduled_start_at)
              < $5::timestamptz) as overdue
-       from public.sales_orders o
+       from public.sales_orders_operational o
        where o.company_id=$1 and o.document_kind='encomenda'
          and o.deleted_at is null
          and o.status in ('aguardando_sinal','confirmado',
@@ -493,7 +494,7 @@ export async function commercialAnalytics(
     const cancelReasons = (await tx.query(
       `with first_cancel as (
          select sales_order_id, min(created_at) as at
-         from public.sales_order_events
+         from public.sales_order_events_operational
          where company_id=$1 and event_type='cancelado'
          group by sales_order_id)
        select coalesce(o.cancellation_reason_code,'sem_motivo')
@@ -501,7 +502,7 @@ export async function commercialAnalytics(
          count(*) as qty,
          coalesce(sum(o.total_amount),0) as total
        from first_cancel fc
-       join public.sales_orders o
+       join public.sales_orders_operational o
          on o.company_id=$1 and o.id=fc.sales_order_id
        where o.document_kind='encomenda' and o.deleted_at is null
          and (fc.at at time zone $4)::date
@@ -520,8 +521,8 @@ export async function commercialAnalytics(
          count(*) as lines,
          coalesce(sum(i.net_amount),0) as net_total,
          count(*) over () as total_rows
-       from public.sales_order_items i
-       join public.sales_orders o
+       from public.sales_order_items_operational i
+       join public.sales_orders_operational o
          on o.company_id=i.company_id and o.id=i.sales_order_id
        left join public.products p
          on p.company_id=i.company_id and p.id=i.product_id
@@ -552,8 +553,8 @@ export async function commercialAnalytics(
          ${snapshotLinesExpr} as snapshot_lines,
          ${backfillLinesExpr} as backfill_lines,
          coalesce(sum(i.net_amount),0) as net_total
-       from public.sales_order_items i
-       join public.sales_orders o
+       from public.sales_order_items_operational i
+       join public.sales_orders_operational o
          on o.company_id=i.company_id and o.id=i.sales_order_id
        left join public.products p
          on p.company_id=i.company_id and p.id=i.product_id
@@ -575,8 +576,8 @@ export async function commercialAnalytics(
            i.name_snapshot, i.variant_name_snapshot,
            ${catIdExpr} as category_id,
            coalesce(sum(i.net_amount),0) as net_total
-         from public.sales_order_items i
-         join public.sales_orders o
+         from public.sales_order_items_operational i
+         join public.sales_orders_operational o
            on o.company_id=i.company_id and o.id=i.sales_order_id
          left join public.products p
            on p.company_id=i.company_id and p.id=i.product_id
@@ -606,8 +607,8 @@ export async function commercialAnalytics(
     const unsoldRows = (await tx.query(
       `select pr.id, pr.name, c.name as category_name,
          (select max((o.delivered_at at time zone $4)::date)
-           from public.sales_order_items i
-           join public.sales_orders o
+           from public.sales_order_items_operational i
+           join public.sales_orders_operational o
              on o.company_id=i.company_id
             and o.id=i.sales_order_id
            where i.company_id=$1 and i.product_id=pr.id
@@ -622,8 +623,8 @@ export async function commercialAnalytics(
        where pr.company_id=$1 and pr.deleted_at is null
          and pr.status='ativo'${productFilterCond}
          and not exists (
-           select 1 from public.sales_order_items i
-           join public.sales_orders o
+           select 1 from public.sales_order_items_operational i
+           join public.sales_orders_operational o
              on o.company_id=i.company_id
             and o.id=i.sales_order_id
            where i.company_id=$1 and i.product_id=pr.id
@@ -671,7 +672,7 @@ export async function commercialAnalytics(
            'whatsapp','loja','migracao','outro']) as source) src
        left join (
          select cu.source, count(*) as qty
-         from public.customers cu
+         from public.customers_operational cu
          where cu.company_id=$1 and cu.deleted_at is null
            and (cu.created_at at time zone $4)::date
              between $2::date and $3::date
@@ -683,8 +684,8 @@ export async function commercialAnalytics(
          group by cu.source) reg on reg.source = src.source
        left join (
          select cu.source, count(distinct o.customer_id) as qty
-         from public.sales_orders o
-         join public.customers cu
+         from public.sales_orders_operational o
+         join public.customers_operational cu
            on cu.company_id=o.company_id and cu.id=o.customer_id
          where o.company_id=$1 and o.document_kind='encomenda'
            and o.status='entregue' and o.deleted_at is null
@@ -708,15 +709,15 @@ export async function commercialAnalytics(
            max((o.delivered_at at time zone $2)::date)
              as last_day,
            count(o.id) as total_orders,
-           exists (select 1 from public.sales_orders f
+           exists (select 1 from public.sales_orders_operational f
              where f.company_id=$1 and f.customer_id=cu.id
                and f.document_kind='encomenda'
                and f.deleted_at is null
                and f.status in ('confirmado','em_producao','pronto')
                and f.scheduled_start_at >= $6::timestamptz)
              as has_future
-         from public.customers cu
-         left join public.sales_orders o
+         from public.customers_operational cu
+         left join public.sales_orders_operational o
            on o.company_id=cu.company_id and o.customer_id=cu.id
            and o.document_kind='encomenda'
            and o.status='entregue' and o.deleted_at is null
@@ -746,8 +747,8 @@ export async function commercialAnalytics(
            max((o.delivered_at at time zone $2)::date) as last_day,
            count(o.id) as total_orders,
            coalesce(sum(o.total_amount),0) as historical_total
-         from public.customers cu
-         join public.sales_orders o
+         from public.customers_operational cu
+         join public.sales_orders_operational o
            on o.company_id=cu.company_id and o.customer_id=cu.id
            and o.document_kind='encomenda'
            and o.status='entregue' and o.deleted_at is null
@@ -758,7 +759,7 @@ export async function commercialAnalytics(
                ? ` and cu.id = ${p.add(filters.customerId)}`
                : " and false")
              : ""}
-           and not exists (select 1 from public.sales_orders f
+           and not exists (select 1 from public.sales_orders_operational f
              where f.company_id=$1 and f.customer_id=cu.id
                and f.document_kind='encomenda'
                and f.deleted_at is null
@@ -783,7 +784,7 @@ export async function commercialAnalytics(
              cu.birthday_day,
              cu.marketing_consent_at,
              extract(year from $2::date)::int as y
-           from public.customers cu
+           from public.customers_operational cu
            where cu.company_id=$1 and cu.deleted_at is null
              and cu.anonymized_at is null
              and cu.birthday_month is not null
@@ -828,7 +829,7 @@ export async function commercialAnalytics(
       `select date_trunc($5,
            (o.delivered_at at time zone $4))::date as bucket_day,
          count(*) as qty
-       from public.sales_orders o
+       from public.sales_orders_operational o
        where o.company_id=$1 and o.document_kind='encomenda'
          and o.status='entregue' and o.deleted_at is null
          and (o.delivered_at at time zone $4)::date
@@ -847,8 +848,8 @@ export async function commercialAnalytics(
         `select o.id, o.customer_id, cu.name as customer_name,
            cu.anonymized_at,
            (o.delivered_at at time zone $4)::date as delivered_day
-         from public.sales_orders o
-         join public.customers cu
+         from public.sales_orders_operational o
+         join public.customers_operational cu
            on cu.company_id=o.company_id and cu.id=o.customer_id
          where o.company_id=$1 and o.document_kind='encomenda'
            and o.status='entregue' and o.deleted_at is null

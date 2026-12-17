@@ -47,6 +47,8 @@ import {
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
+import { readSource }
+  from "@/lib/repositories/permissions";
 
 export interface ProductionOpts { now?: Date }
 const nowOf = (opts?: ProductionOpts) => opts?.now ?? new Date();
@@ -152,7 +154,7 @@ export async function companyTimezoneTx(
   tx: Tx, ctx: Ctx,
 ): Promise<string> {
   const row = (await tx.query(
-    `select timezone from public.company_sales_settings
+    `select timezone from ${readSource(ctx, "company_sales_settings")}
      where company_id=$1`, [ctx.companyId])).rows[0] as any;
   return row?.timezone ?? "America/Sao_Paulo";
 }
@@ -279,9 +281,13 @@ function shapeCapacityDay(r: any) {
 export async function capacityDaysMapTx(
   tx: Tx, ctx: Ctx,
 ): Promise<Map<string, CapacityDayLike>> {
+  // Loja não lê a base (046): capacidade por função escopada.
   const rows = (await tx.query(
-    `select capacity_date, is_open, capacity_minutes
-     from public.production_capacity_days where company_id=$1`,
+    ctx.actorKind === "loja"
+      ? `select capacity_date, is_open, capacity_minutes
+           from app.storefront_capacity_days($1)`
+      : `select capacity_date, is_open, capacity_minutes
+           from public.production_capacity_days where company_id=$1`,
     [ctx.companyId])).rows as any[];
   return new Map(rows.map((r) => [dateOnly(r.capacity_date)!, {
     dateKey: dateOnly(r.capacity_date)!,
@@ -857,9 +863,9 @@ export const DEMAND_SELECT = `
     o.scheduled_start_at, o.customer_snapshot,
     c.name as live_customer_name
   from public.production_demands d
-  left join public.sales_orders o
+  left join public.sales_orders_operational o
     on o.company_id=d.company_id and o.id=d.sales_order_id
-  left join public.customers c
+  left join public.customers_operational c
     on c.company_id=o.company_id and c.id=o.customer_id`;
 
 export async function listProductionDemands(
@@ -1519,7 +1525,7 @@ export async function assertProductionReadyGateTx(
   const demandItemIds = new Set(
     demands.map((d) => d.sales_order_item_id));
   const items = (await tx.query(
-    `select * from public.sales_order_items
+    `select * from public.sales_order_items_operational
      where company_id=$1 and sales_order_id=$2
        and deleted_at is null order by sort_order, created_at`,
     [ctx.companyId, salesOrderId])).rows as any[];
@@ -1765,12 +1771,12 @@ export async function syncProductionDemandsTx(
   let orders: any[];
   if (opts.salesOrderId) {
     orders = (await tx.query(
-      `select * from public.sales_orders
+      `select * from ${readSource(ctx, "sales_orders")}
        where company_id=$1 and id=$2 and deleted_at is null`,
       [ctx.companyId, opts.salesOrderId])).rows as any[];
   } else if (opts.onlyOrdersWithCurrentDemands) {
     orders = (await tx.query(
-      `select o.* from public.sales_orders o
+      `select o.* from ${readSource(ctx, "sales_orders")} o
        where o.company_id=$1 and o.deleted_at is null
          and exists (select 1 from public.production_demands d
            where d.company_id=o.company_id
@@ -1779,7 +1785,7 @@ export async function syncProductionDemandsTx(
       [ctx.companyId])).rows as any[];
   } else {
     orders = (await tx.query(
-      `select o.* from public.sales_orders o
+      `select o.* from ${readSource(ctx, "sales_orders")} o
        where o.company_id=$1 and o.deleted_at is null
          and o.document_kind='encomenda'
          and (o.status in ('confirmado','em_producao','pronto',
@@ -1797,10 +1803,10 @@ export async function syncProductionDemandsTx(
       `select i.*, p.product_type,
          rv.prep_minutes, rv.oven_minutes, rv.rest_minutes,
          rv.labor_minutes
-       from public.sales_order_items i
+       from ${readSource(ctx, "sales_order_items")} i
        left join public.products p
          on p.company_id=i.company_id and p.id=i.product_id
-       left join public.recipe_versions rv
+       left join public.recipe_versions_operational rv
          on rv.company_id=i.company_id and rv.recipe_id=i.recipe_id
            and rv.id=i.recipe_version_id
        where i.company_id=$1 and i.sales_order_id=$2
@@ -2162,7 +2168,7 @@ export async function syncProductionDemands(
       requireWrite(role);
       if (input.salesOrderId) {
         const order = (await tx.query(
-          `select id from public.sales_orders
+          `select id from public.sales_orders_operational
            where company_id=$1 and id=$2 and deleted_at is null`,
           [ctx.companyId, input.salesOrderId])).rows[0] as any;
         if (!order) throw new ApiError(404, "nao_encontrado");

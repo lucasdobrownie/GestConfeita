@@ -110,6 +110,63 @@ export function markInternal<T>(result: T): T {
   return result;
 }
 
+/**
+ * Fonte de leitura GestConfeita 2.7 (migrations 045/046): membro
+ * interno lê a view full-shape `<tabela>_operational`, mascarada
+ * por ator no banco (a base perdeu SELECT nas colunas sensíveis
+ * para `authenticated`); a loja lê a base escopada do checkout
+ * (sem grant na maioria das views). Só para helpers
+ * transacionais compartilhados entre os dois atores — leitura
+ * só-interna usa a view direto no SQL. `table` é sempre literal
+ * interno do código, nunca entrada do navegador.
+ */
+export function readSource(ctx: Ctx, table: string): string {
+  if (!/^[a-z][a-z0-9_]*$/.test(table))
+    throw new Error(`GestConfeita: tabela inválida ${table}`);
+  // Loja tem grant em 8 views operacionais (045) e nelas lê
+  // full-shape escopado; nas demais tabelas, base escopada.
+  const lojaViews = new Set([
+    "sales_orders", "sales_order_items", "sales_order_payments",
+    "sales_order_events", "product_variants", "recipe_versions",
+    "stock_item_balances", "stock_lots",
+  ]);
+  return ctx.actorKind === "loja" && !lojaViews.has(table)
+    ? `public.${table}` : `public.${table}_operational`;
+}
+
+/**
+ * Trava a linha base por id (2.7): `for update` não funciona na
+ * view mascarada, então trava-se só o id na base (coluna não
+ * sensível) e relê-se a linha pela view operacional na mesma
+ * transação. Devolve false se a linha não existe na empresa.
+ */
+export async function lockBaseRowTx(
+  tx: Tx, ctx: Ctx, table: string, id: string,
+): Promise<boolean> {
+  if (!/^[a-z][a-z0-9_]*$/.test(table))
+    throw new Error(`GestConfeita: tabela inválida ${table}`);
+  const row = (await tx.query(
+    `select id from public.${table}
+     where company_id = $1 and id = $2 for update`,
+    [ctx.companyId, id])).rows[0];
+  return Boolean(row);
+}
+
+/**
+ * Relê a linha recém-escrita pela fonte do ator (2.7): escrita
+ * na base devolve só `returning id` (sem SELECT sensível) e a
+ * linha completa volta mascarada pela view operacional — ou
+ * pela base escopada, no ator loja.
+ */
+export async function rereadRowTx(
+  tx: Tx, ctx: Ctx, table: string, id: string,
+): Promise<any> {
+  return (await tx.query(
+    `select * from ${readSource(ctx, table)}
+     where company_id = $1 and id = $2`,
+    [ctx.companyId, id])).rows[0] as any;
+}
+
 export function applyMatrix<T>(tx: Tx, result: T): T {
   const matrix = byTx.get(tx);
   if (!matrix || matrix.role === "loja") return result;

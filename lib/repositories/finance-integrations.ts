@@ -44,7 +44,9 @@ import { ApiError } from "@/lib/validation";
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
-import { requireFinancial } from "@/lib/repositories/permissions";
+import {
+  readSource, requireFinancial,
+} from "@/lib/repositories/permissions";
 
 export interface FinanceIntegrationOpts { now?: Date }
 const nowOf = (opts?: FinanceIntegrationOpts) => opts?.now ?? new Date();
@@ -98,7 +100,7 @@ export async function integrationAccountTx(
 ): Promise<{ id: string; name: string; isSystem: boolean }> {
   if (method === "cartao_credito" || method === "cartao_debito") {
     const maquininha = (await tx.query(
-      `select id, name, is_system from public.financial_accounts
+      `select id, name, is_system from public.financial_accounts_operational
        where company_id=$1 and is_active and kind='maquininha'
        order by is_default desc, created_at, id limit 1`,
       [ctx.companyId])).rows[0] as any;
@@ -111,7 +113,7 @@ export async function integrationAccountTx(
     `select app.ensure_financial_integration_account($1) as id`,
     [ctx.companyId])).rows[0] as any;
   const account = (await tx.query(
-    `select id, name, is_system from public.financial_accounts
+    `select id, name, is_system from public.financial_accounts_operational
      where company_id=$1 and id=$2`,
     [ctx.companyId, row.id])).rows[0] as any;
   return { id: account.id, name: account.name,
@@ -405,8 +407,27 @@ async function insertPostingTx(tx: Tx, ctx: Ctx, input: PostingInput) {
 }
 
 async function entryBalanceTx(tx: Tx, ctx: Ctx, entryId: string) {
-  const row = (await tx.query(
-    `select e.*, b.allocated_amount, b.open_amount, b.derived_status
+  // GestConfeita 2.7 (046): loja não lê financial_entry_balances;
+  // o saldo é a mesma conta da view sobre alocações/baixas
+  // escopadas por RLS. Interno segue pela view.
+  const allocated = `(select coalesce(sum(case
+      when st.settlement_kind='estorno' then -al.amount
+      else al.amount end), 0)
+    from public.financial_settlement_allocations al
+    join public.financial_settlements st
+      on st.company_id=al.company_id and st.id=al.settlement_id
+    where al.company_id=e.company_id and al.entry_id=e.id)`;
+  const row = (await tx.query(ctx.actorKind === "loja"
+    ? `select e.*, ${allocated} as allocated_amount,
+         case when e.cancelled_at is not null then 0
+              else e.amount - ${allocated} end as open_amount,
+         case when e.cancelled_at is not null then 'cancelado'
+              when ${allocated} >= e.amount then 'baixado'
+              when ${allocated} > 0 then 'parcial'
+              else 'aberto' end as derived_status
+       from public.financial_entries e
+       where e.company_id=$1 and e.id=$2`
+    : `select e.*, b.allocated_amount, b.open_amount, b.derived_status
      from public.financial_entries e
      join public.financial_entry_balances b
        on b.company_id=e.company_id and b.entry_id=e.id
@@ -428,8 +449,8 @@ const orderLabel = (o: any) => o.order_number
 async function orderRowTx(tx: Tx, ctx: Ctx, orderId: string) {
   return (await tx.query(
     `select o.*, c.name as customer_name
-     from public.sales_orders o
-     join public.customers c
+     from ${readSource(ctx, "sales_orders")} o
+     join ${readSource(ctx, "customers")} c
        on c.company_id=o.company_id and c.id=o.customer_id
      where o.company_id=$1 and o.id=$2`,
     [ctx.companyId, orderId])).rows[0] as any;
@@ -514,7 +535,7 @@ async function advanceBalanceTx(tx: Tx, ctx: Ctx, orderId: string) {
        on c.company_id=p.company_id and c.id=p.category_id
      where p.company_id=$1 and c.system_key='adiantamento_cliente'
        and (p.sales_order_id=$2 or p.sales_order_payment_id in (
-         select id from public.sales_order_payments
+         select id from ${readSource(ctx, "sales_order_payments")}
          where company_id=$1 and sales_order_id=$2))`,
     [ctx.companyId, orderId])).rows[0] as any;
   return toCents(String(row.total));
@@ -523,7 +544,7 @@ async function advanceBalanceTx(tx: Tx, ctx: Ctx, orderId: string) {
 async function paymentTotalsTx(tx: Tx, ctx: Ctx, orderId: string) {
   const rows = (await tx.query(
     `select kind, coalesce(sum(amount),0) as total
-     from public.sales_order_payments
+     from ${readSource(ctx, "sales_order_payments")}
      where company_id=$1 and sales_order_id=$2 group by kind`,
     [ctx.companyId, orderId])).rows as any[];
   const by = new Map(rows.map((r) => [r.kind,
@@ -535,8 +556,8 @@ async function paymentTotalsTx(tx: Tx, ctx: Ctx, orderId: string) {
   const reversalRows = (await tx.query(
     `select t.kind as target_kind,
        coalesce(sum(p.amount),0) as total
-     from public.sales_order_payments p
-     join public.sales_order_payments t
+     from ${readSource(ctx, "sales_order_payments")} p
+     join ${readSource(ctx, "sales_order_payments")} t
        on t.company_id=p.company_id and t.id=p.reversal_of_id
      where p.company_id=$1 and p.sales_order_id=$2
        and p.kind='estorno' group by t.kind`,
@@ -614,15 +635,43 @@ export async function integrateOrderConfirmedTx(
   const receivableEntries = await orderReceivableEntriesTx(
     tx, ctx, orderId);
   if (receivableEntries.some((e) => e.openCents > 0)) {
-    const advances = (await tx.query(
-      `select s.id, b.advance_amount
+    // 2.7 (046): adiantamento inline p/ loja (sem a view de
+    // saldos); mesma fórmula de financial_settlement_balances.
+    const advanceExpr = `(s.amount
+      - coalesce((select sum(r.amount)
+          from public.financial_settlements r
+          where r.company_id=s.company_id
+            and r.reversal_of_id=s.id), 0)
+      - (coalesce((select sum(al.amount)
+            from public.financial_settlement_allocations al
+            where al.company_id=s.company_id
+              and al.settlement_id=s.id), 0)
+         - coalesce((select sum(al.amount)
+              from public.financial_settlement_allocations al
+              join public.financial_settlements r
+                on r.company_id=al.company_id
+               and r.id=al.settlement_id
+              where al.company_id=s.company_id
+                and r.reversal_of_id=s.id), 0)))`;
+    const advances = (await tx.query(ctx.actorKind === "loja"
+      ? `select s.id, ${advanceExpr} as advance_amount
+         from public.financial_settlements s
+         where s.company_id=$1 and s.direction='entrada'
+           and s.settlement_kind='normal'
+           and s.sales_order_payment_id in (
+             select id from ${readSource(ctx, "sales_order_payments")}
+             where company_id=$1 and sales_order_id=$2
+               and kind in ('sinal','saldo','parcial'))
+           and ${advanceExpr} > 0
+         order by s.settled_at, s.created_at`
+      : `select s.id, b.advance_amount
        from public.financial_settlements s
        join public.financial_settlement_balances b
          on b.company_id=s.company_id and b.settlement_id=s.id
        where s.company_id=$1 and s.direction='entrada'
          and s.settlement_kind='normal'
          and s.sales_order_payment_id in (
-           select id from public.sales_order_payments
+           select id from ${readSource(ctx, "sales_order_payments")}
            where company_id=$1 and sales_order_id=$2
              and kind in ('sinal','saldo','parcial'))
          and b.advance_amount > 0
@@ -874,12 +923,14 @@ export async function integrateOrderCancelledTx(
 
 /** Custo consumido dos itens entregues, sem dupla contagem. */
 async function orderCmvTx(tx: Tx, ctx: Ctx, orderId: string) {
+  // GestConfeita 2.7: total_cost real por operação vem da
+  // função definer da 045 (na view vem mascarado sem
+  // liberação financeira); CMV computa sem expor custo.
   const finished = (await tx.query(
-    `select coalesce(-sum(l.total_cost),0) as cost,
+    `select coalesce(-sum(
+       app.stock_movement_total_cost($1, o.id)),0) as cost,
        count(distinct o.id) as operations
-     from public.stock_operations o
-     join public.stock_movement_lines l
-       on l.company_id=o.company_id and l.operation_id=o.id
+     from public.stock_operations_operational o
      where o.company_id=$1 and o.source_type='encomenda'
        and o.source_id=$2 and o.source_kind='baixa_produtos'
        and o.status='postada'`,
@@ -898,15 +949,14 @@ async function orderCmvTx(tx: Tx, ctx: Ctx, orderId: string) {
          and consumption_kind in ('planejado','extra_perda',
            'retrabalho')
      )
-     select coalesce(-sum(l.total_cost),0) as cost,
+     select coalesce(-sum(
+       app.stock_movement_total_cost($1, o.id)),0) as cost,
        count(distinct o.id) as operations
      from ops
-     join public.stock_operations o
+     join public.stock_operations_operational o
        on o.company_id=$1 and o.id=ops.id
        and o.operation_kind='consumo_producao'
-       and o.status='postada'
-     join public.stock_movement_lines l
-       on l.company_id=o.company_id and l.operation_id=o.id`,
+       and o.status='postada'`,
     [ctx.companyId, orderId])).rows[0] as any;
   const lossRow = (await tx.query(
     `select coalesce(sum(p.amount),0) as total
@@ -922,7 +972,7 @@ async function orderCmvTx(tx: Tx, ctx: Ctx, orderId: string) {
     String(insumos.cost), recognizedLossCents);
   const items = (await tx.query(
     `select stock_consumption_mode, count(*) as total
-     from public.sales_order_items
+     from public.sales_order_items_operational
      where company_id=$1 and sales_order_id=$2 and deleted_at is null
      group by stock_consumption_mode`,
     [ctx.companyId, orderId])).rows as any[];
@@ -1073,8 +1123,37 @@ export async function integrateOrderDeliveredTx(
 async function settlementByPaymentTx(
   tx: Tx, ctx: Ctx, paymentId: string, role: string,
 ) {
-  return (await tx.query(
-    `select s.*, c.system_key as category_key,
+  // 2.7 (046): loja calcula advance/reversed inline, sem a
+  // view de saldos revogada; interno segue pela view.
+  const reversedExpr = `coalesce((select sum(r.amount)
+      from public.financial_settlements r
+      where r.company_id=s.company_id
+        and r.reversal_of_id=s.id), 0)`;
+  const advanceExpr = `case when s.settlement_kind='normal'
+    then (s.amount - ${reversedExpr}
+      - (coalesce((select sum(al.amount)
+            from public.financial_settlement_allocations al
+            where al.company_id=s.company_id
+              and al.settlement_id=s.id), 0)
+         - coalesce((select sum(al.amount)
+              from public.financial_settlement_allocations al
+              join public.financial_settlements r
+                on r.company_id=al.company_id
+               and r.id=al.settlement_id
+              where al.company_id=s.company_id
+                and r.reversal_of_id=s.id), 0)))
+    else 0 end`;
+  return (await tx.query(ctx.actorKind === "loja"
+    ? `select s.*, c.system_key as category_key,
+         ${advanceExpr} as advance_amount,
+         ${reversedExpr} as reversed_amount
+       from public.financial_settlements s
+       left join public.financial_categories c
+         on c.company_id=s.company_id and c.id=s.category_id
+       where s.company_id=$1 and s.sales_order_payment_id=$2
+         and s.integration_role=$3
+       order by s.created_at limit 1`
+    : `select s.*, c.system_key as category_key,
        b.advance_amount, b.reversed_amount
      from public.financial_settlements s
      left join public.financial_categories c
@@ -1138,16 +1217,21 @@ export async function integrateSalesPaymentTx(
 ) {
   const now = nowOf(opts);
   const payment = (await tx.query(
-    `select * from public.sales_order_payments
-     where company_id=$1 and id=$2`,
+    `select p.*,
+       app.sales_payment_fee(p.company_id, p.id) as fee_amount_real
+     from public.sales_order_payments_operational p
+     where p.company_id=$1 and p.id=$2`,
     [ctx.companyId, paymentId])).rows[0] as any;
   if (!payment) return { skipped: true as const };
   const order = await orderRowTx(tx, ctx, payment.sales_order_id);
   if (!order) return { skipped: true as const };
   const amountCents = toCents(String(payment.amount));
-  const feeCents = payment.fee_amount === null
-    || payment.fee_amount === undefined
-    ? null : toCents(String(payment.fee_amount));
+  // Taxa real via definer (2.7): member sem liberação registra
+  // o pagamento, mas a integração posta o líquido correto sem
+  // expor a taxa no shape dele.
+  const feeCents = payment.fee_amount_real === null
+    || payment.fee_amount_real === undefined
+    ? null : toCents(String(payment.fee_amount_real));
   const paidAt = new Date(payment.paid_at);
   const accrualDate = recifeDate(paidAt);
   const deliveredBefore = !!order.delivered_at
@@ -1389,7 +1473,7 @@ export async function integrateSalesPaymentTx(
     entryId = refund?.id ?? null;
   } else if (payment.kind === "estorno") {
     const target = (await tx.query(
-      `select * from public.sales_order_payments
+      `select * from public.sales_order_payments_operational
        where company_id=$1 and id=$2`,
       [ctx.companyId, payment.reversal_of_id])).rows[0] as any;
     if (target && ["sinal", "saldo", "parcial", "reembolso"]
@@ -1446,13 +1530,16 @@ export async function integrateSalesPaymentTx(
             `pagamento_encomenda:${paymentId}:adiantamento`,
         });
         // Taxa do cartão estorna proporcionalmente ao estornado.
-        const targetFee = target.fee_amount === null
-          || target.fee_amount === undefined
-          ? 0 : toCents(String(target.fee_amount));
+        const targetFeeRow = (await tx.query(
+          `select app.sales_payment_fee($1,$2) as fee`,
+          [ctx.companyId, target.id])).rows[0] as any;
+        const targetFee = targetFeeRow?.fee === null
+          || targetFeeRow?.fee === undefined
+          ? 0 : toCents(String(targetFeeRow.fee));
         if (targetFee > 0) {
           const cumulative = Number((await tx.query(
             `select coalesce(sum(amount),0) as total
-             from public.sales_order_payments
+             from public.sales_order_payments_operational
              where company_id=$1 and kind='estorno'
                and reversal_of_id=$2`,
             [ctx.companyId, target.id])).rows[0]?.total ?? 0);
@@ -1573,14 +1660,20 @@ export async function integrateGoodsReceiptTx(
   const receipt = (await tx.query(
     `select gr.*, sup.name as supplier_name,
        po.order_number, po.payment_terms
-     from public.goods_receipts gr
-     join public.suppliers sup
+     from public.goods_receipts_operational gr
+     join public.suppliers_operational sup
        on sup.company_id=gr.company_id and sup.id=gr.supplier_id
-     left join public.purchase_orders po
+     left join public.purchase_orders_operational po
        on po.company_id=gr.company_id and po.id=gr.purchase_order_id
      where gr.company_id=$1 and gr.id=$2`,
     [ctx.companyId, receiptId])).rows[0] as any;
   if (!receipt) return { skipped: true as const };
+  // Valores via definer (2.7): member recebe a mercadoria sem
+  // liberação de custo, mas o título nasce pelo total real.
+  const amounts = (await tx.query(
+    `select * from app.goods_receipt_amounts($1,$2)`,
+    [ctx.companyId, receiptId])).rows[0] as any;
+  if (amounts) Object.assign(receipt, amounts);
   const totalCents = roundedCents(String(receipt.total_amount));
   const receivedDate = recifeDate(receipt.received_at);
   const claim = await claimEventTx(tx, ctx, {
@@ -1657,8 +1750,8 @@ export async function integrateGoodsReceiptReversalTx(
   const now = nowOf(opts);
   const receipt = (await tx.query(
     `select gr.*, sup.name as supplier_name
-     from public.goods_receipts gr
-     join public.suppliers sup
+     from public.goods_receipts_operational gr
+     join public.suppliers_operational sup
        on sup.company_id=gr.company_id and sup.id=gr.supplier_id
      where gr.company_id=$1 and gr.id=$2`,
     [ctx.companyId, receiptId])).rows[0] as any;
@@ -1775,12 +1868,10 @@ export async function integrateStockOperationTx(
   const now = nowOf(opts);
   const operation = (await tx.query(
     `select o.*,
-       coalesce(sum(l.total_cost),0) as total_cost
-     from public.stock_operations o
-     left join public.stock_movement_lines l
-       on l.company_id=o.company_id and l.operation_id=o.id
-     where o.company_id=$1 and o.id=$2
-     group by o.id`,
+       coalesce(app.stock_movement_total_cost($1, o.id),0)
+         as total_cost
+     from public.stock_operations_operational o
+     where o.company_id=$1 and o.id=$2`,
     [ctx.companyId, operationId])).rows[0] as any;
   if (!operation) return { skipped: true as const };
   const kind = operation.operation_kind as string;
@@ -1855,7 +1946,7 @@ export async function integrateStockOperationReversalTx(
 ) {
   const now = nowOf(opts);
   const reversal = (await tx.query(
-    `select * from public.stock_operations
+    `select * from public.stock_operations_operational
      where company_id=$1 and id=$2`,
     [ctx.companyId, reversalOperationId])).rows[0] as any;
   if (!reversal || reversal.operation_kind !== "estorno"
@@ -1864,12 +1955,10 @@ export async function integrateStockOperationReversalTx(
   }
   const original = (await tx.query(
     `select o.*,
-       coalesce(sum(l.total_cost),0) as total_cost
-     from public.stock_operations o
-     left join public.stock_movement_lines l
-       on l.company_id=o.company_id and l.operation_id=o.id
-     where o.company_id=$1 and o.id=$2
-     group by o.id`,
+       coalesce(app.stock_movement_total_cost($1, o.id),0)
+         as total_cost
+     from public.stock_operations_operational o
+     where o.company_id=$1 and o.id=$2`,
     [ctx.companyId, reversal.reversal_of_id])).rows[0] as any;
   if (!original) return { skipped: true as const };
   const accrualDate = recifeDate(reversal.occurred_at);
@@ -1979,20 +2068,20 @@ export async function integrateProductionLossesTx(
              coalesce(c2.allocation_id::text,'excedente'))
            c2.allocation_id, c2.sales_order_id,
            c2.stock_operation_id,
-           coalesce(-sum(l.total_cost),0) as cost,
+           coalesce(-app.stock_movement_total_cost(
+             c2.company_id, c2.stock_operation_id),0) as cost,
            case when exists (
              select 1 from public.production_incidents i
              where i.company_id=c2.company_id
                and i.stock_operation_id=c2.stock_operation_id
                and i.kind='perda_material')
-             then coalesce(-sum(l.total_cost),0) else 0 end
-             as incident_extra
+             then coalesce(-app.stock_movement_total_cost(
+               c2.company_id, c2.stock_operation_id),0)
+             else 0 end as incident_extra
          from public.production_material_consumptions c2
-         join public.stock_operations o
+         join public.stock_operations_operational o
            on o.company_id=c2.company_id
            and o.id=c2.stock_operation_id and o.status='postada'
-         left join public.stock_movement_lines l
-           on l.company_id=o.company_id and l.operation_id=o.id
          where c2.company_id=$1
            and c2.production_order_id=$2
            and c2.consumption_kind <> 'estorno'
@@ -2012,7 +2101,7 @@ export async function integrateProductionLossesTx(
            when destination='perda_planejada' then qty_good
            else 0 end),0) as qty_lost,
          max(manufactured_at)::text as last_output_date
-       from public.production_outputs
+       from public.production_outputs_operational
        where company_id=$1 and production_order_id=$2
          and status <> 'estornada'
        group by allocation_id
@@ -2116,7 +2205,7 @@ async function integrateProductionLossesForSalesOrderTx(
      where company_id=$1 and sales_order_id=$2
      union
      select distinct production_order_id as id
-     from public.production_outputs
+     from public.production_outputs_operational
      where company_id=$1 and sales_order_id=$2`,
     [ctx.companyId, salesOrderId])).rows as any[];
   for (const row of orders) {
@@ -2144,7 +2233,7 @@ export async function orderFinanceSummaryTx(
        on c.company_id=p.company_id and c.id=p.category_id
      where p.company_id=$1
        and (p.sales_order_id=$2 or p.sales_order_payment_id in (
-         select id from public.sales_order_payments
+         select id from public.sales_order_payments_operational
          where company_id=$1 and sales_order_id=$2))
      group by c.system_key`,
     [ctx.companyId, orderId])).rows as any[];
@@ -2155,7 +2244,7 @@ export async function orderFinanceSummaryTx(
      from public.financial_integration_events
      where company_id=$1
        and (sales_order_id=$2 or sales_order_payment_id in (
-         select id from public.sales_order_payments
+         select id from public.sales_order_payments_operational
          where company_id=$1 and sales_order_id=$2))
      group by status`,
     [ctx.companyId, orderId])).rows as any[];
@@ -2281,7 +2370,7 @@ export async function getFinanceIntegrationsStatus(
     const accounts = (await tx.query(
       `select a.id, a.name, a.kind, a.is_default, a.is_system,
          a.is_active, b.balance
-       from public.financial_accounts a
+       from public.financial_accounts_operational a
        join public.financial_account_balances b
          on b.company_id=a.company_id and b.account_id=a.id
        where a.company_id=$1
@@ -2289,12 +2378,13 @@ export async function getFinanceIntegrationsStatus(
       [ctx.companyId])).rows as any[];
     const pendingCounts = (await tx.query(
       `select
-        (select count(*) from public.sales_order_payments
-          where company_id=$1
-            and method in ('cartao_credito','cartao_debito')
-            and kind in ('sinal','saldo','parcial')
-            and fee_amount is null) as card_fee_unknown,
-        (select count(*) from public.stock_operations
+        (select count(*) from public.sales_order_payments_operational p
+          where p.company_id=$1
+            and p.method in ('cartao_credito','cartao_debito')
+            and p.kind in ('sinal','saldo','parcial')
+            and app.sales_payment_fee(p.company_id, p.id) is null)
+          as card_fee_unknown,
+        (select count(*) from public.stock_operations_operational
           where company_id=$1 and status='postada'
             and operation_kind in ('saida_manual','entrada_manual'))
           as manual_stock_unclassified,
@@ -2450,8 +2540,8 @@ export async function runFinanceBackfill(
       const receipts = (await tx.query(
         `select gr.id, gr.status, gr.total_amount,
            po.payment_terms, gr.received_at
-         from public.goods_receipts gr
-         left join public.purchase_orders po
+         from public.goods_receipts_operational gr
+         left join public.purchase_orders_operational po
            on po.company_id=gr.company_id
           and po.id=gr.purchase_order_id
          where gr.company_id=$1
@@ -2479,7 +2569,7 @@ export async function runFinanceBackfill(
 
       // Perdas de estoque/inventário e seus estornos.
       const stockOps = (await tx.query(
-        `select id from public.stock_operations
+        `select id from public.stock_operations_operational
          where company_id=$1
            and operation_kind in ('perda','vencimento',
              'ajuste_inventario')
@@ -2491,8 +2581,8 @@ export async function runFinanceBackfill(
           integrateStockOperationTx(tx, ctx, op.id, { now }));
       }
       const stockReversals = (await tx.query(
-        `select r.id from public.stock_operations r
-         join public.stock_operations o
+        `select r.id from public.stock_operations_operational r
+         join public.stock_operations_operational o
            on o.company_id=r.company_id and o.id=r.reversal_of_id
          where r.company_id=$1 and r.operation_kind='estorno'
            and o.operation_kind in ('perda','vencimento',
@@ -2518,7 +2608,7 @@ export async function runFinanceBackfill(
       // Encomendas: linha do tempo confirmar → pagamentos →
       // entrega/cancelamento, sem tocar nos originais.
       const orders = (await tx.query(
-        `select * from public.sales_orders
+        `select * from public.sales_orders_operational
          where company_id=$1 and document_kind='encomenda'
            and deleted_at is null
          order by created_at`,
@@ -2529,7 +2619,7 @@ export async function runFinanceBackfill(
       for (const order of orders) {
         const confirmRow = (await tx.query(
           `select min(created_at) as at
-           from public.sales_order_events
+           from public.sales_order_events_operational
            where company_id=$1 and sales_order_id=$2
              and (event_type in ('confirmado','sinal_dispensado',
                'em_producao','pronto','entregue')
@@ -2551,8 +2641,10 @@ export async function runFinanceBackfill(
           expectedRevenueCents += toCents(String(order.total_amount));
         }
         const payments = (await tx.query(
-          `select id, kind, method, fee_amount, paid_at, created_at
-           from public.sales_order_payments
+          `select id, kind, method,
+             app.sales_payment_fee(company_id, id) as fee_amount,
+             paid_at, created_at
+           from public.sales_order_payments_operational
            where company_id=$1 and sales_order_id=$2
            order by paid_at, created_at, id`,
           [ctx.companyId, order.id])).rows as any[];
@@ -2637,7 +2729,7 @@ export async function runFinanceBackfill(
       // Pendências de classificação que o backfill não inventa.
       const manualOps = (await tx.query(
         `select id, operation_kind, reason_code
-         from public.stock_operations
+         from public.stock_operations_operational
          where company_id=$1 and status='postada'
            and operation_kind in ('saida_manual','entrada_manual')
          order by occurred_at limit 100`,
@@ -2651,7 +2743,7 @@ export async function runFinanceBackfill(
         });
       }
       const systemAccount = (await tx.query(
-        `select a.id, b.balance from public.financial_accounts a
+        `select a.id, b.balance from public.financial_accounts_operational a
          join public.financial_account_balances b
            on b.company_id=a.company_id and b.account_id=a.id
          where a.company_id=$1 and a.is_system`,
@@ -2674,7 +2766,7 @@ export async function runFinanceBackfill(
               and integration_role='encomenda_titulo'
               and cancelled_at is null) as title_sum,
           (select coalesce(sum(amount),0)
-            from public.sales_order_payments
+            from public.sales_order_payments_operational
             where company_id=$1
               and kind in ('sinal','saldo','parcial')) as payments_sum,
           (select coalesce(sum(amount),0)
@@ -2683,7 +2775,7 @@ export async function runFinanceBackfill(
               and integration_role='pagamento_encomenda')
             as payment_settlements_sum,
           (select coalesce(sum(amount),0)
-            from public.sales_order_payments
+            from public.sales_order_payments_operational
             where company_id=$1 and kind='reembolso') as refunds_sum,
           (select coalesce(sum(amount),0)
             from public.financial_settlements

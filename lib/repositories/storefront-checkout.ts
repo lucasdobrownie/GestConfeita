@@ -147,7 +147,7 @@ async function resolveStoreTx(
     "Loja não encontrada.");
   if (validateStorefrontSlug(slugInput)) throw notFound();
   let settings = (await tx.query(
-    `select s.* from public.storefront_settings s
+    `select s.company_id, s.slug, s.is_enabled, s.display_name, s.description, s.primary_color, s.background_color, s.whatsapp, s.instagram, s.pickup_address, s.min_lead_time_hours, s.booking_horizon_days, s.slot_interval_minutes, s.max_orders_per_slot, s.deposit_payment_deadline_minutes, s.accepts_pickup, s.accepts_delivery, s.accepts_pay_on_pickup, s.accepts_pay_on_delivery, s.accept_made_to_order_without_capacity, s.show_low_stock, s.low_stock_threshold, s.reviews_enabled, s.review_moderation_required, s.terms_text, s.cancellation_policy_text, s.created_at, s.updated_at, s.updated_by from public.storefront_settings s
      join public.companies co on co.id = s.company_id
        and co.status = 'ativa' and co.deleted_at is null
      where s.slug = $1 and s.is_enabled`, [slugInput])).rows[0] as any;
@@ -1462,9 +1462,11 @@ export async function checkoutStorefrontOrder(
       `select * from app.storefront_checkout_existing($1,$2)`,
       [store.companyId, input.idempotencyKey])).rows[0] as any;
     const existing = existingRef ? (await tx.query(
-      `select so.*, o.* , so.id as storefront_order_id,
+      `select so.id as storefront_order_id,
          so.payment_method, so.payment_state, so.deposit_amount,
-         so.deposit_deadline_at
+         so.deposit_deadline_at, o.status, o.order_number,
+         o.order_year, o.fulfillment, o.scheduled_start_at,
+         o.scheduled_end_at, o.total_amount
        from public.storefront_orders so
        join public.sales_orders o
          on o.company_id = so.company_id
@@ -1564,7 +1566,7 @@ export async function checkoutStorefrontOrder(
         `insert into public.customers(
            company_id, name, status, source, privacy_notice_ack_at,
            marketing_consent_at, marketing_consent_source)
-         values ($1,$2,'ativo','loja',$3,$4,$5) returning *`,
+         values ($1,$2,'ativo','loja',$3,$4,$5) returning id`,
         [store.companyId, input.customer.name.trim(),
           now.toISOString(),
           input.marketingConsent ? now.toISOString() : null,
@@ -1691,7 +1693,7 @@ export async function checkoutStorefrontOrder(
        values ($1,$2,'encomenda',$3,'loja',$4,$5,$6,$7,'loja',$7,
                $8,$9,$10,$11,$12::jsonb,$13::jsonb,$14::jsonb,$15,
                $16,0,'valor',$17,$17,$18,$19,$20,$21,$22,$23,$24,$25)
-       returning *`,
+       returning id`,
       [store.companyId, customer.id, initial.orderStatus,
         orderNumber, year, store.timezone, now.toISOString(),
         fulfillment, q.window.startAt, q.window.endAt, addressId,
@@ -1800,7 +1802,7 @@ export async function checkoutStorefrontOrder(
       }
     }
 
-    const storefrontOrder = (await tx.query(
+    const insertedStorefrontOrder = (await tx.query(
       `insert into public.storefront_orders(
          company_id, sales_order_id, tracking_token_hash,
          tracking_expires_at, payment_method, payment_state,
@@ -1811,7 +1813,7 @@ export async function checkoutStorefrontOrder(
          idempotency_key, payload_hash, share_origin)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,
                $14,$15,$16,$17,$18)
-       returning *`,
+       returning id`,
       [store.companyId, order.id, sha256(trackingToken),
         new Date(now.getTime() + 365 * 86_400_000).toISOString(),
         input.paymentMethod, initial.paymentState,
@@ -1837,6 +1839,14 @@ export async function checkoutStorefrontOrder(
         q.capacity.estimatedMinutes, q.capacity.plannedDate,
         input.idempotencyKey, payloadHash,
         input.shareOrigin?.trim() || null])).rows[0] as any;
+    // returning só id (2.7): campos do shape vêm dos valores
+    // já validados no servidor, sem reler coluna sensível.
+    const storefrontOrder = { ...insertedStorefrontOrder,
+      payment_method: input.paymentMethod,
+      payment_state: initial.paymentState,
+      deposit_amount: centsToNumeric(q.depositCents),
+      deposit_deadline_at:
+        depositDeadline?.toISOString() ?? null };
 
     await tx.query(
       `update public.storefront_checkout_quotes
@@ -1960,7 +1970,7 @@ export async function checkoutStorefrontOrder(
             depositCents: 0 } });
     }
     const fresh = (await tx.query(
-      `select * from public.sales_orders
+      `select * from public.sales_orders_operational
        where company_id = $1 and id = $2`,
       [store.companyId, order.id])).rows[0] as any;
     return { kind: "order", result: orderResultShape(

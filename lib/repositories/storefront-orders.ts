@@ -49,7 +49,9 @@ import {
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
-import { markInternal } from "@/lib/repositories/permissions";
+import {
+  lockBaseRowTx, markInternal, readSource,
+} from "@/lib/repositories/permissions";
 import {
   resolveOrderNotificationsTx, upsertNotificationTx,
 } from "@/lib/repositories/notifications-core";
@@ -92,14 +94,16 @@ const iso = (v: unknown): string | null =>
     : v instanceof Date ? v.toISOString() : String(v);
 const centsOf = (v: unknown) => toCents(String(v ?? 0));
 
-const ORDER_SELECT = `
+// GestConfeita 2.7: interno lê as views operacionais
+// mascaradas; loja lê a base escopada do checkout (045/046).
+const orderSelect = (ctx: Ctx) => `
   select so.*, o.status as order_status, o.customer_id,
     o.total_amount, o.deposit_required_amount, o.order_number,
     o.order_year, o.fulfillment, o.scheduled_start_at,
     o.scheduled_end_at, o.version as order_version,
     o.customer_snapshot, o.payment_status, o.stock_status
-  from public.storefront_orders so
-  join public.sales_orders o
+  from ${readSource(ctx, "storefront_orders")} so
+  join ${readSource(ctx, "sales_orders")} o
     on o.company_id = so.company_id and o.id = so.sales_order_id`;
 
 function factsOf(row: any, now: Date) {
@@ -132,18 +136,18 @@ function publicShape(row: any, replayed = false) {
 }
 
 async function findEventTx(
-  tx: Tx, companyId: string, storefrontOrderId: string,
+  tx: Tx, ctx: Ctx, companyId: string, storefrontOrderId: string,
   idempotencyKey: string,
 ) {
   return (await tx.query(
-    `select * from public.storefront_payment_events
+    `select * from ${readSource(ctx, "storefront_payment_events")}
      where company_id=$1 and storefront_order_id=$2
        and idempotency_key=$3`,
     [companyId, storefrontOrderId, idempotencyKey])).rows[0] as any;
 }
 
 async function insertPaymentEventTx(
-  tx: Tx, row: any, e: {
+  tx: Tx, ctx: Ctx, row: any, e: {
     eventType: string; actorKind: string;
     actorUserId?: string | null; fromState?: string | null;
     toState?: string | null; reason?: string | null;
@@ -155,9 +159,11 @@ async function insertPaymentEventTx(
   },
 ) {
   const existing = await findEventTx(
-    tx, row.company_id, row.id, e.idempotencyKey);
+    tx, ctx, row.company_id, row.id, e.idempotencyKey);
   if (existing) return { event: existing, inserted: false };
-  const inserted = (await tx.query(
+  // 2.7: returning * quebraria sem SELECT sensível na base;
+  // devolve o id e relê pela fonte do ator.
+  const insertedId = (await tx.query(
     `insert into public.storefront_payment_events(
        company_id, storefront_order_id, sales_order_id, event_type,
        actor_kind, actor_user_id, from_state, to_state, reason,
@@ -165,7 +171,7 @@ async function insertPaymentEventTx(
        payment_id, idempotency_key, payload_hash, metadata)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
              $16::jsonb)
-     returning *`,
+     returning id`,
     [row.company_id, row.id, row.sales_order_id, e.eventType,
       e.actorKind, e.actorUserId ?? null, e.fromState ?? null,
       e.toState ?? null, e.reason ?? null,
@@ -173,6 +179,10 @@ async function insertPaymentEventTx(
       e.attachmentId ?? null, e.paymentId ?? null,
       e.idempotencyKey, e.payloadHash ?? null,
       JSON.stringify(e.metadata ?? {})])).rows[0] as any;
+  const inserted = (await tx.query(
+    `select * from ${readSource(ctx, "storefront_payment_events")}
+     where company_id=$1 and id=$2`,
+    [row.company_id, insertedId.id])).rows[0] as any;
   return { event: inserted, inserted: true };
 }
 
@@ -252,15 +262,21 @@ async function cancelStorefrontOrderTx(
     depositRequiredCents: centsOf(row.deposit_required_amount),
     totals,
   });
-  const updated = (await tx.query(
+  await tx.query(
     `update public.sales_orders
      set status='cancelado', payment_status=$3, cancelled_at=$4,
          cancelled_by=$5, cancellation_reason_code=$6,
          cancellation_notes=$7, version=version+1, updated_by=$5
-     where company_id=$1 and id=$2 returning *`,
+     where company_id=$1 and id=$2 returning id`,
     [row.company_id, row.sales_order_id, summary.paymentStatus,
       now.toISOString(), input.actorUserId ?? null,
-      input.reasonCode, input.reason])).rows[0] as any;
+      input.reasonCode, input.reason]);
+  // 2.7: relê a encomenda pela fonte do ator (loja: base
+  // escopada; interno: view operacional mascarada).
+  const updated = (await tx.query(
+    `select * from ${readSource(ctx, "sales_orders")}
+     where company_id=$1 and id=$2`,
+    [row.company_id, row.sales_order_id])).rows[0] as any;
   await releaseOrderStockTx(tx, ctx, updated,
     { reason: input.reason });
   await syncProductionDemandsTx(tx, ctx, {
@@ -286,7 +302,7 @@ async function cancelStorefrontOrderTx(
     ? "expirado"
     : input.actorKind === "cliente"
       ? "cancelado_cliente" : "cancelado_equipe";
-  await insertPaymentEventTx(tx, row, {
+  await insertPaymentEventTx(tx, ctx, row, {
     eventType, actorKind: input.actorKind,
     actorUserId: input.actorUserId ?? null,
     fromState: row.payment_state, toState: input.paymentState,
@@ -348,8 +364,8 @@ async function cancelStorefrontOrderTx(
 async function expireDueTx(
   tx: Tx, ctx: Ctx, now: Date,
 ): Promise<{ orderLabel: string; salesOrderId: string }[]> {
-  const rows = (await tx.query(
-    `${ORDER_SELECT}
+  const candidates = (await tx.query(
+    `${orderSelect(ctx)}
      where so.company_id=$1 and o.status='aguardando_sinal'
        and so.deposit_amount > 0
        and so.deposit_deadline_at is not null
@@ -360,12 +376,19 @@ async function expireDueTx(
               and (so.proof_submitted_at is null
                 or so.proof_submitted_at
                    > so.deposit_deadline_at)))
-     order by so.deposit_deadline_at
-     for update of so`,
+     order by so.deposit_deadline_at`,
     [ctx.companyId, now.toISOString()])).rows as any[];
   const expired = [];
-  for (const row of rows) {
-    if (!depositExpired(factsOf(row, now))) continue;
+  for (const candidate of candidates) {
+    // 2.7: trava a linha base por id e relê pela fonte do
+    // ator, conferindo de novo o vencimento já travado.
+    if (!await lockBaseRowTx(
+      tx, ctx, "storefront_orders", candidate.id)) continue;
+    const row = (await tx.query(
+      `${orderSelect(ctx)} where so.company_id=$1 and so.id=$2`,
+      [ctx.companyId, candidate.id])).rows[0] as any;
+    if (!row || row.order_status !== "aguardando_sinal"
+        || !depositExpired(factsOf(row, now))) continue;
     await cancelStorefrontOrderTx(tx, ctx, row, {
       actorKind: "sistema",
       reason: "Prazo de pagamento do sinal vencido sem "
@@ -393,7 +416,7 @@ async function resolveTrackingTx(
       || !/^[A-Za-z0-9_-]{16,200}$/.test(token))
     throw notFound();
   const settings = (await tx.query(
-    `select s.* from public.storefront_settings s
+    `select s.company_id, s.slug, s.is_enabled, s.display_name, s.description, s.primary_color, s.background_color, s.whatsapp, s.instagram, s.pickup_address, s.min_lead_time_hours, s.booking_horizon_days, s.slot_interval_minutes, s.max_orders_per_slot, s.deposit_payment_deadline_minutes, s.accepts_pickup, s.accepts_delivery, s.accepts_pay_on_pickup, s.accepts_pay_on_delivery, s.accept_made_to_order_without_capacity, s.show_low_stock, s.low_stock_threshold, s.reviews_enabled, s.review_moderation_required, s.terms_text, s.cancellation_policy_text, s.created_at, s.updated_at, s.updated_by from public.storefront_settings s
      join public.companies co on co.id=s.company_id
        and co.status='ativa' and co.deleted_at is null
      where s.is_enabled and (s.slug=$1 or exists (
@@ -407,8 +430,10 @@ async function resolveTrackingTx(
   )).rows[0] as any;
   if (contextCompany?.company_id !== settings.company_id)
     throw notFound();
+  const ctx: Ctx = { userId: null, companyId: settings.company_id,
+    actorKind: "loja" };
   const row = (await tx.query(
-    `${ORDER_SELECT}
+    `${orderSelect(ctx)}
      where so.company_id=$1 and so.tracking_token_hash=$2
        and so.tracking_revoked_at is null
        and so.tracking_expires_at > $3
@@ -416,8 +441,6 @@ async function resolveTrackingTx(
     [settings.company_id, sha256(token), now.toISOString()],
   )).rows[0] as any;
   if (!row) throw notFound();
-  const ctx: Ctx = { userId: null, companyId: settings.company_id,
-    actorKind: "loja" };
   return { settings, row, ctx };
 }
 
@@ -447,7 +470,7 @@ export async function declareStorefrontPayment(
       const { row, ctx } = await resolveTrackingTx(
         tx, slug, token, now);
       const prior = await findEventTx(
-        tx, row.company_id, row.id, input.idempotencyKey);
+        tx, ctx, row.company_id, row.id, input.idempotencyKey);
       if (prior) {
         if (prior.event_type !== "declarado")
           throw new ApiError(409, "chave_idempotencia_reutilizada",
@@ -467,14 +490,17 @@ export async function declareStorefrontPayment(
           + "Fale com a loja.");
       const nextState = row.payment_state === "comprovante_enviado"
         ? "comprovante_enviado" : "em_verificacao";
-      const updated = (await tx.query(
+      await tx.query(
         `update public.storefront_orders
          set declared_paid_at=$3, payment_state=$4,
              declaration_count=declaration_count+1
-         where company_id=$1 and id=$2 returning *`,
-        [row.company_id, row.id, now.toISOString(), nextState],
-      )).rows[0] as any;
-      await insertPaymentEventTx(tx, row, {
+         where company_id=$1 and id=$2 returning id`,
+        [row.company_id, row.id, now.toISOString(), nextState]);
+      const updated = (await tx.query(
+        `select * from ${readSource(ctx, "storefront_orders")}
+         where company_id=$1 and id=$2`,
+        [row.company_id, row.id])).rows[0] as any;
+      await insertPaymentEventTx(tx, ctx, row, {
         eventType: "declarado", actorKind: "cliente",
         fromState: row.payment_state, toState: nextState,
         deadlineBeforeAt: iso(row.deposit_deadline_at),
@@ -538,7 +564,7 @@ export async function uploadStorefrontProof(
         const { row, ctx } = await resolveTrackingTx(
           tx, slug, token, now);
         const prior = await findEventTx(
-          tx, row.company_id, row.id, idempotencyKey);
+          tx, ctx, row.company_id, row.id, idempotencyKey);
         if (prior) {
           if (prior.event_type !== "comprovante_enviado"
               || prior.payload_hash !== proofSha)
@@ -573,16 +599,20 @@ export async function uploadStorefrontProof(
             savedPath,
             sanitizeOriginalName(file.originalName, mime), mime,
             file.bytes.length, proofSha]);
-        const updated = (await tx.query(
+        await tx.query(
           `update public.storefront_orders
            set proof_attachment_id=$3, proof_submitted_at=$4,
                declared_paid_at=coalesce(declared_paid_at,$4),
                payment_state='comprovante_enviado',
                proof_upload_count=proof_upload_count+1
-           where company_id=$1 and id=$2 returning *`,
+           where company_id=$1 and id=$2 returning id`,
           [row.company_id, row.id, attachment.id,
-            now.toISOString()])).rows[0] as any;
-        await insertPaymentEventTx(tx, row, {
+            now.toISOString()]);
+        const updated = (await tx.query(
+          `select * from ${readSource(ctx, "storefront_orders")}
+           where company_id=$1 and id=$2`,
+          [row.company_id, row.id])).rows[0] as any;
+        await insertPaymentEventTx(tx, ctx, row, {
           eventType: "comprovante_enviado", actorKind: "cliente",
           fromState: row.payment_state,
           toState: "comprovante_enviado",
@@ -646,7 +676,7 @@ export async function cancelStorefrontOrderByCustomer(
     if (depositExpired(factsOf(row, now))) {
       await expireDueTx(tx, ctx, now);
       const fresh = (await tx.query(
-        `${ORDER_SELECT} where so.company_id=$1 and so.id=$2`,
+        `${orderSelect(ctx)} where so.company_id=$1 and so.id=$2`,
         [row.company_id, row.id])).rows[0] as any;
       return publicShape(fresh, true);
     }
@@ -663,7 +693,7 @@ export async function cancelStorefrontOrderByCustomer(
       idempotencyKey: input.idempotencyKey, now,
     });
     const fresh = (await tx.query(
-      `${ORDER_SELECT} where so.company_id=$1 and so.id=$2`,
+      `${orderSelect(ctx)} where so.company_id=$1 and so.id=$2`,
       [row.company_id, row.id])).rows[0] as any;
     return publicShape(fresh);
   });
@@ -745,9 +775,11 @@ export async function getStorefrontShare(
 async function loadInternalTx(
   tx: Tx, ctx: Ctx, storefrontOrderId: string, lock = false,
 ) {
+  // 2.7: trava por id na base e relê pela view operacional.
+  if (lock) await lockBaseRowTx(
+    tx, ctx, "storefront_orders", storefrontOrderId);
   const row = (await tx.query(
-    `${ORDER_SELECT} where so.company_id=$1 and so.id=$2`
-      + (lock ? " for update of so" : ""),
+    `${orderSelect(ctx)} where so.company_id=$1 and so.id=$2`,
     [ctx.companyId, storefrontOrderId])).rows[0] as any;
   if (!row)
     throw new ApiError(404, "pedido_loja_nao_encontrado",
@@ -842,7 +874,7 @@ export async function listStorefrontOrderQueue(
     const role = await roleOf(tx, ctx);
     const counts = (await tx.query(
       `select payment_state, count(*)::int as n
-       from public.storefront_orders where company_id=$1
+       from public.storefront_orders_operational where company_id=$1
        group by payment_state`, [ctx.companyId])).rows as any[];
     const summary = Object.fromEntries(
       counts.map((c) => [c.payment_state, Number(c.n)]));
@@ -852,14 +884,14 @@ export async function listStorefrontOrderQueue(
     await expireDueTx(tx, ctx, now);
     const pix = await loadPixTx(tx, ctx, role);
     const rows = (await tx.query(
-      `${ORDER_SELECT} where so.company_id=$1
+      `${orderSelect(ctx)} where so.company_id=$1
        order by case when so.payment_state in
            ('comprovante_enviado','em_verificacao',
             'aguardando_pagamento') then 0 else 1 end,
          so.deposit_deadline_at nulls last, so.created_at desc
        limit 200`, [ctx.companyId])).rows as any[];
     const events = rows.length ? (await tx.query(
-      `select * from public.storefront_payment_events
+      `select * from public.storefront_payment_events_operational
        where company_id=$1
          and storefront_order_id = any($2::uuid[])
        order by created_at`,
@@ -917,13 +949,17 @@ export async function verifyStorefrontPayment(
     const totals = await paymentTotalsTx(
       tx, ctx, row.sales_order_id);
     const existingPayment = (await tx.query(
-      `select id from public.sales_order_payments
+      `select id from public.sales_order_payments_operational
        where company_id=$1 and sales_order_id=$2
          and idempotency_key=$3`,
       [ctx.companyId, row.sales_order_id,
         `loja-verificacao:${row.id}`])).rows[0] as any;
     // Uso interno: vínculo do comprovante/sinal para registrar
-    // o pagamento; não é shape exposto.
+    // o pagamento; não é shape exposto. Comprovante via
+    // definer (2.7): member verifica sem ler o anexo financeiro.
+    row.proof_attachment_id = (await tx.query(
+      `select app.storefront_proof_attachment($1,$2) as id`,
+      [ctx.companyId, row.id])).rows[0]?.id ?? null;
     return markInternal({ role, row,
       netPaidCents: totals.netPaidCents,
       existingPaymentId: existingPayment?.id ?? null });
@@ -968,21 +1004,23 @@ export async function verifyStorefrontPayment(
       throw new ApiError(409, "sinal_nao_registrado",
         "Sinal ainda não registrado; verificação não concluiu.");
     const already = fresh.payment_state === "confirmado_manual";
-    const updated = (await tx.query(
+    // 2.7: já verificado não regrava (referência externa é
+    // financeira/mascarada p/ member; autorrefência negada).
+    if (!already) await tx.query(
       `update public.storefront_orders
        set payment_state='confirmado_manual',
-           verified_at=coalesce(verified_at,$3),
-           verified_by=coalesce(verified_by,$4),
-           verification_payment_id=
-             coalesce(verification_payment_id,$5),
-           verification_external_reference=
-             coalesce(verification_external_reference,$6)
-       where company_id=$1 and id=$2 returning *`,
+           verified_at=$3, verified_by=$4,
+           verification_payment_id=$5,
+           verification_external_reference=$6
+       where company_id=$1 and id=$2 returning id`,
       [ctx.companyId, fresh.id, now.toISOString(), ctx.userId,
-        paymentId, input.externalReference ?? null],
-    )).rows[0] as any;
+        paymentId, input.externalReference ?? null]);
+    const updated = (await tx.query(
+      `select * from public.storefront_orders_operational
+       where company_id=$1 and id=$2`,
+      [ctx.companyId, fresh.id])).rows[0] as any;
     await consumeCouponTx(tx, fresh, now);
-    const { inserted } = await insertPaymentEventTx(tx, fresh, {
+    const { inserted } = await insertPaymentEventTx(tx, ctx, fresh, {
       eventType: "verificado", actorKind: "equipe",
       actorUserId: ctx.userId, fromState: fresh.payment_state,
       toState: "confirmado_manual",
@@ -1034,7 +1072,7 @@ export async function rejectStorefrontProof(
     const row = await loadInternalTx(
       tx, ctx, storefrontOrderId, true);
     const prior = await findEventTx(
-      tx, ctx.companyId, row.id, input.idempotencyKey);
+      tx, ctx, ctx.companyId, row.id, input.idempotencyKey);
     if (prior) {
       if (prior.event_type !== "comprovante_recusado"
           && prior.event_type !== "cancelado_equipe")
@@ -1085,7 +1123,7 @@ export async function rejectStorefrontProof(
              now() + interval '30 days' - interval '1 minute'))`,
         [ctx.companyId, row.sales_order_id,
           newDeadline.toISOString()]);
-      await insertPaymentEventTx(tx, row, {
+      await insertPaymentEventTx(tx, ctx, row, {
         eventType: "comprovante_recusado", actorKind: "equipe",
         actorUserId: ctx.userId, fromState: row.payment_state,
         toState: "aguardando_pagamento", reason: input.reason,
@@ -1136,7 +1174,7 @@ export async function extendStorefrontDeadline(
     const row = await loadInternalTx(
       tx, ctx, storefrontOrderId, true);
     const prior = await findEventTx(
-      tx, ctx.companyId, row.id, input.idempotencyKey);
+      tx, ctx, ctx.companyId, row.id, input.idempotencyKey);
     const pix = await loadPixTx(tx, ctx, role);
     if (prior) {
       if (prior.event_type !== "prazo_prorrogado")
@@ -1165,7 +1203,7 @@ export async function extendStorefrontDeadline(
            now() + interval '30 days' - interval '1 minute'))`,
       [ctx.companyId, row.sales_order_id,
         newDeadline.toISOString()]);
-    await insertPaymentEventTx(tx, row, {
+    await insertPaymentEventTx(tx, ctx, row, {
       eventType: "prazo_prorrogado", actorKind: "equipe",
       actorUserId: ctx.userId, fromState: row.payment_state,
       toState: row.payment_state, reason: input.reason,
@@ -1258,7 +1296,7 @@ export async function cancelStorefrontOrderInternal(
     requireAdmin(pre.role);
     const existing = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       (await tx.query(
-        `select id from public.sales_order_payments
+        `select id from public.sales_order_payments_operational
          where company_id=$1 and sales_order_id=$2
            and idempotency_key=$3`,
         [ctx.companyId, row.sales_order_id,
@@ -1293,14 +1331,14 @@ export async function cancelStorefrontOrderInternal(
     // houver reembolso registrado (padrão é não devolver).
     const coupon = (await tx.query(
       `select r.status, c.restore_use_on_cancel
-       from public.storefront_coupon_redemptions r
-       join public.storefront_coupons c
+       from public.storefront_coupon_redemptions_operational r
+       join public.storefront_coupons_operational c
          on c.company_id=r.company_id and c.id=r.coupon_id
        where r.company_id=$1 and r.sales_order_id=$2`,
       [ctx.companyId, fresh.sales_order_id])).rows[0] as any;
     const refunded = (await tx.query(
       `select coalesce(sum(amount),0) as total
-       from public.sales_order_payments
+       from public.sales_order_payments_operational
        where company_id=$1 and sales_order_id=$2
          and kind='reembolso'`,
       [ctx.companyId, fresh.sales_order_id])).rows[0] as any;
@@ -1330,7 +1368,7 @@ export async function cancelStorefrontOrderInternal(
     } else {
       await releaseCouponTx(tx, fresh, input.reason);
     }
-    const { inserted } = await insertPaymentEventTx(tx, fresh, {
+    const { inserted } = await insertPaymentEventTx(tx, ctx, fresh, {
       eventType: "cancelado_equipe", actorKind: "equipe",
       actorUserId: ctx.userId, fromState: fresh.payment_state,
       toState: "cancelado", reason: input.reason,
@@ -1414,9 +1452,9 @@ export async function rotateStorefrontTrackingToken(
       [ctx.companyId, row.id, sha256(token), now.toISOString(),
         new Date(now.getTime() + 365 * 86_400_000).toISOString()]);
     const slug = (await tx.query(
-      `select slug from public.storefront_settings
+      `select slug from public.storefront_settings_operational
        where company_id=$1`, [ctx.companyId])).rows[0] as any;
-    await insertPaymentEventTx(tx, row, {
+    await insertPaymentEventTx(tx, ctx, row, {
       eventType: "token_rotacionado", actorKind: "equipe",
       actorUserId: ctx.userId, fromState: row.payment_state,
       toState: row.payment_state,
@@ -1451,7 +1489,7 @@ export async function revokeStorefrontTrackingToken(
       `update public.storefront_orders
        set tracking_revoked_at=$3 where company_id=$1 and id=$2`,
       [ctx.companyId, row.id, now.toISOString()]);
-    await insertPaymentEventTx(tx, row, {
+    await insertPaymentEventTx(tx, ctx, row, {
       eventType: "token_revogado", actorKind: "equipe",
       actorUserId: ctx.userId, fromState: row.payment_state,
       toState: row.payment_state,

@@ -58,7 +58,7 @@ export async function getSalesSettings(db: Database, ctx: Ctx) {
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const row = (await tx.query(
-      `select * from public.company_sales_settings where company_id=$1`,
+      `select * from public.company_sales_settings_operational where company_id=$1`,
       [ctx.companyId])).rows[0] as any;
     if (!row) {
       // Leitura não escreve: sem linha, valem os padrões editáveis.
@@ -98,9 +98,9 @@ export async function saveSalesSettings(
       const error = validateSalesSettings(settings);
       if (error) throw new ApiError(400, "configuracao_invalida", error);
       const before = (await tx.query(
-        `select * from public.company_sales_settings where company_id=$1`,
+        `select * from public.company_sales_settings_operational where company_id=$1`,
         [ctx.companyId])).rows[0] as any;
-      const row = (await tx.query(
+      await tx.query(
         `insert into public.company_sales_settings(
            company_id, timezone, quote_validity_days, deposit_required_pct,
            deposit_min_amount, default_delivery_fee, discount_limit_pct,
@@ -109,21 +109,21 @@ export async function saveSalesSettings(
            quote_expiring_notice_days, birthday_notice_days, updated_by)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)
          on conflict (company_id) do update set
-           timezone=excluded.timezone,
-           quote_validity_days=excluded.quote_validity_days,
-           deposit_required_pct=excluded.deposit_required_pct,
-           deposit_min_amount=excluded.deposit_min_amount,
-           default_delivery_fee=excluded.default_delivery_fee,
-           discount_limit_pct=excluded.discount_limit_pct,
-           allow_confirm_with_shortage=excluded.allow_confirm_with_shortage,
-           allow_delivery_with_balance=excluded.allow_delivery_with_balance,
-           quote_terms=excluded.quote_terms,
-           cancellation_terms=excluded.cancellation_terms,
-           message_templates=excluded.message_templates,
-           quote_expiring_notice_days=excluded.quote_expiring_notice_days,
-           birthday_notice_days=excluded.birthday_notice_days,
-           updated_by=excluded.updated_by
-         returning *`,
+           timezone=$2,
+           quote_validity_days=$3,
+           deposit_required_pct=$4,
+           deposit_min_amount=$5,
+           default_delivery_fee=$6,
+           discount_limit_pct=$7,
+           allow_confirm_with_shortage=$8,
+           allow_delivery_with_balance=$9,
+           quote_terms=$10,
+           cancellation_terms=$11,
+           message_templates=$12,
+           quote_expiring_notice_days=$13,
+           birthday_notice_days=$14,
+           updated_by=$15
+         returning company_id`,
         [ctx.companyId, settings.timezone, settings.quoteValidityDays,
           settings.depositRequiredPct, settings.depositMinAmount,
           settings.defaultDeliveryFee, settings.discountLimitPct,
@@ -132,8 +132,12 @@ export async function saveSalesSettings(
           settings.cancellationTerms,
           JSON.stringify(settings.messageTemplates),
           settings.quoteExpiringNoticeDays, settings.birthdayNoticeDays,
-          ctx.userId],
-      )).rows[0] as any;
+          ctx.userId]);
+      // 2.7: relê pela view operacional (sem SELECT sensível
+      // na base para returning *).
+      const row = (await tx.query(
+        `select * from public.company_sales_settings_operational
+         where company_id=$1`, [ctx.companyId])).rows[0] as any;
       // Auditoria só com as chaves alteradas (texto de condições/modelos
       // não vai para o log).
       const beforeShaped = before
@@ -238,8 +242,8 @@ async function customerHistoryTx(tx: Tx, ctx: Ctx, customerId: string) {
              when p.kind = 'estorno'
                and t.kind in ('sinal','saldo','parcial') then -p.amount
              else 0 end)
-           from public.sales_order_payments p
-           left join public.sales_order_payments t
+           from public.sales_order_payments_operational p
+           left join public.sales_order_payments_operational t
              on t.company_id = p.company_id and t.id = p.reversal_of_id
            where p.company_id = o.company_id
              and p.sales_order_id = o.id), 0) as net_paid,
@@ -248,20 +252,20 @@ async function customerHistoryTx(tx: Tx, ctx: Ctx, customerId: string) {
              when p.kind = 'estorno'
                and t.kind in ('retencao','credito') then -p.amount
              else 0 end)
-           from public.sales_order_payments p
-           left join public.sales_order_payments t
+           from public.sales_order_payments_operational p
+           left join public.sales_order_payments_operational t
              on t.company_id = p.company_id and t.id = p.reversal_of_id
            where p.company_id = o.company_id
              and p.sales_order_id = o.id), 0) as settlements
-       from public.sales_orders o
+       from public.sales_orders_operational o
        where o.company_id=$1 and o.customer_id=$2
          and o.deleted_at is null) s`,
     [ctx.companyId, customerId])).rows[0] as any;
   const frequent = (await tx.query(
     `select i.name_snapshot as name, count(*) as count,
        sum(i.quantity) as quantity
-     from public.sales_order_items i
-     join public.sales_orders o
+     from public.sales_order_items_operational i
+     join public.sales_orders_operational o
        on o.company_id=i.company_id and o.id=i.sales_order_id
      where i.company_id=$1 and o.customer_id=$2
        and i.deleted_at is null and o.deleted_at is null
@@ -274,7 +278,7 @@ async function customerHistoryTx(tx: Tx, ctx: Ctx, customerId: string) {
     `select id, document_kind, status, quote_number, quote_year,
        order_number, order_year, total_amount, scheduled_start_at,
        created_at
-     from public.sales_orders
+     from public.sales_orders_operational
      where company_id=$1 and customer_id=$2 and deleted_at is null
      order by created_at desc limit 10`,
     [ctx.companyId, customerId])).rows as any[];
@@ -328,7 +332,7 @@ export async function listCustomers(
       ? `or ($3 <> '' and coalesce(c.document,'') like '%' || $3 || '%') `
       : "or ($3 <> '' and false) ";
     const contactSearch = caps?.contacts
-      ? `or exists (select 1 from public.customer_contacts ct
+      ? `or exists (select 1 from public.customer_contacts_operational ct
         where ct.company_id=c.company_id and ct.customer_id=c.id
           and ct.deleted_at is null
           and (ct.normalized_value ilike $2
@@ -340,7 +344,7 @@ export async function listCustomers(
     if (o.status) { params.push(o.status); where += ` and c.status=$${params.length}`; }
     if (o.source) { params.push(o.source); where += ` and c.source=$${params.length}`; }
     const total = Number((await tx.query<{ total: string }>(
-      `select count(*) total from public.customers c where ${where}`,
+      `select count(*) total from public.customers_operational c where ${where}`,
       params)).rows[0]?.total ?? 0);
     const rows = (await tx.query(
       `select c.*,
@@ -348,14 +352,14 @@ export async function listCustomers(
          pc.normalized_value as primary_contact_normalized,
          pc.can_message as primary_contact_can_message,
          da.city as default_city, da.state as default_state
-       from public.customers c
+       from public.customers_operational c
        left join lateral (
-         select * from public.customer_contacts ct
+         select * from public.customer_contacts_operational ct
          where ct.company_id=c.company_id and ct.customer_id=c.id
            and ct.deleted_at is null
          order by ct.is_primary desc, ct.created_at limit 1) pc on true
        left join lateral (
-         select * from public.customer_addresses ad
+         select * from public.customer_addresses_operational ad
          where ad.company_id=c.company_id and ad.customer_id=c.id
            and ad.deleted_at is null
          order by ad.is_default desc, ad.created_at limit 1) da on true
@@ -386,17 +390,17 @@ export async function listCustomers(
 
 async function customerDetailTx(tx: Tx, ctx: Ctx, id: string) {
   const row = (await tx.query(
-    `select * from public.customers
+    `select * from public.customers_operational
      where company_id=$1 and id=$2 and deleted_at is null`,
     [ctx.companyId, id])).rows[0] as any;
   if (!row) return null;
   const contacts = (await tx.query(
-    `select * from public.customer_contacts
+    `select * from public.customer_contacts_operational
      where company_id=$1 and customer_id=$2 and deleted_at is null
      order by is_primary desc, created_at`,
     [ctx.companyId, id])).rows as any[];
   const addresses = (await tx.query(
-    `select * from public.customer_addresses
+    `select * from public.customer_addresses_operational
      where company_id=$1 and customer_id=$2 and deleted_at is null
      order by is_default desc, created_at`,
     [ctx.companyId, id])).rows as any[];
@@ -449,21 +453,26 @@ async function findDuplicatesTx(
     byCustomer.set(r.id, cur);
   };
   if (candidate.document) {
+    // GestConfeita 2.7: documento real não é legível na base
+    // nem na view (mascarado); a busca exata de duplicidade
+    // é a função definer da 045, que devolve só o cadastro
+    // correspondente (documento sai mascarado no shape).
     const rows = (await tx.query(
-      `select id, name, status, document from public.customers
-       where company_id=$1 and document=$2 and deleted_at is null
-         and anonymized_at is null
-         and ($3::uuid is null or id <> $3)`,
-      [ctx.companyId, candidate.document,
-        candidate.excludeCustomerId ?? null])).rows as any[];
-    rows.forEach((r) => add(r, "documento"));
+      `select * from app.find_customers_by_document($1, $2)`,
+      [ctx.companyId, candidate.document])).rows as any[];
+    rows
+      .filter((r) => !candidate.excludeCustomerId
+        || r.id !== candidate.excludeCustomerId)
+      .forEach((r) => add(
+        { ...r, document: r.document ?? candidate.document },
+        "documento"));
   }
   for (const contact of candidate.contacts) {
     const group = contactDuplicateGroup(contact.kind as never);
     const rows = (await tx.query(
       `select c.id, c.name, c.status, c.document, ct.kind
-       from public.customer_contacts ct
-       join public.customers c
+       from public.customer_contacts_operational ct
+       join public.customers_operational c
          on c.company_id=ct.company_id and c.id=ct.customer_id
        where ct.company_id=$1 and ct.normalized_value=$2
          and ct.deleted_at is null and c.deleted_at is null
@@ -530,16 +539,17 @@ export async function saveCustomer(
       // Matriz: quem não vê documento (member) edita com a
       // máscara na tela; máscara/vazio preserva o documento
       // gravado em vez de apagar ou recusar a edição.
-      let effectiveDocument = data.document ?? null;
-      if (id && !capsOf(tx)?.personalData
-        && (!effectiveDocument || effectiveDocument.includes("*"))) {
-        const cur = (await tx.query(
-          `select document from public.customers
-           where company_id=$1 and id=$2 and deleted_at is null`,
-          [ctx.companyId, id])).rows[0] as any;
-        effectiveDocument = cur?.document ?? null;
-      }
-      const doc = validateDocument(effectiveDocument, data.personType);
+      // GestConfeita 2.7: o valor real não é mais legível
+      // (base sem SELECT sensível, view mascarada), então
+      // preservar é NÃO tocar na coluna no UPDATE — nunca
+      // regravar a máscara por cima do documento real.
+      const preserveDocument = Boolean(id
+        && !capsOf(tx)?.personalData
+        && (!data.document || data.document.includes("*")));
+      const doc = preserveDocument
+        ? { valid: true, normalized: null,
+            personType: data.personType ?? null, error: undefined }
+        : validateDocument(data.document ?? null, data.personType);
       if (!doc.valid) {
         throw new ApiError(400, "documento_invalido", doc.error);
       }
@@ -581,7 +591,7 @@ export async function saveCustomer(
       let existing: any = null;
       if (id) {
         existing = (await tx.query(
-          `select * from public.customers
+          `select * from public.customers_operational
            where company_id=$1 and id=$2 and deleted_at is null`,
           [ctx.companyId, id])).rows[0];
         if (!existing) throw new ApiError(404, "nao_encontrado",
@@ -646,7 +656,8 @@ export async function saveCustomer(
           : null;
 
       const vals = [
-        doc.personType ?? data.personType, data.name,
+        doc.personType ?? existing?.person_type ?? data.personType,
+        data.name,
         data.legalName?.trim() || null, doc.normalized, data.status,
         data.source, data.birthdayMonth ?? null, data.birthdayDay ?? null,
         // Ano de nascimento é dado pessoal: member preserva o
@@ -664,19 +675,31 @@ export async function saveCustomer(
         marketing_consent_source,privacy_notice_ack_at`;
       let row: any;
       if (id) {
-        const sets = cols.split(",")
-          .map((c, i) => `${c.trim()}=$${i + 3}`).join(",");
+        // Colunas preservadas fora do UPDATE (2.7): documento
+        // mascarado e ano de nascimento que member não vê —
+        // o valor gravado fica intacto, sem releitura.
+        const preserveCols = new Set<string>();
+        if (preserveDocument) preserveCols.add("document");
+        if (!capsOf(tx)?.personalData && !data.birthdayYear)
+          preserveCols.add("birthday_year");
+        const colList = cols.split(",").map((c) => c.trim());
+        const entries = colList
+          .map((c, i) => ({ c, v: vals[i] }))
+          .filter((e) => !preserveCols.has(e.c));
+        const sets = entries
+          .map((e, i) => `${e.c}=$${i + 3}`).join(",");
         row = (await tx.query(
           `update public.customers set ${sets}
            where company_id=$1 and id=$2 and deleted_at is null
-           returning *`,
-          [ctx.companyId, id, ...vals])).rows[0];
+           returning id`,
+          [ctx.companyId, id,
+            ...entries.map((e) => e.v)])).rows[0];
         if (!row) throw new ApiError(404, "nao_encontrado");
       } else {
         row = (await tx.query(
           `insert into public.customers(company_id, created_by, ${cols})
            values ($1,$2,${vals.map((_, i) => `$${i + 3}`).join(",")})
-           returning *`,
+           returning id`,
           [ctx.companyId, ctx.userId, ...vals])).rows[0];
       }
 
@@ -779,7 +802,7 @@ export async function anonymizeCustomer(
     return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireAdmin(await roleOf(tx, ctx));
       const existing = (await tx.query(
-        `select id, anonymized_at from public.customers
+        `select id, anonymized_at from public.customers_operational
          where company_id=$1 and id=$2 and deleted_at is null`,
         [ctx.companyId, id])).rows[0] as any;
       if (!existing) throw new ApiError(404, "nao_encontrado",

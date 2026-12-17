@@ -13,13 +13,17 @@
 //   (MIGRATION_DATABASE_URL ou DATABASE_URL; nunca imprime a URL)
 // Uso pelo migrador: scripts/migrate.mjs importa collect/evaluate.
 //
-// A trava cobre invariantes que as migrations 001–044 afirmam
+// A trava cobre invariantes que as migrations 001–045 afirmam
 // fechar, incluindo os fechamentos da 2.4 (migration 042):
 // resíduo destrutivo do auto-expose (F1), defaults abertos de
 // qualquer criador (F2), grant direto a service_role/
 // authenticator e column ACLs (F8), anon fora do schema app
 // (F9), login mínimo (app_server/app_job) sem grant de tabela,
-// memberships perigosas e dono dos objetos em app_owner. A
+// memberships perigosas e dono dos objetos em app_owner.
+// A1 (045): authenticated sem SELECT (tabela ou coluna) em
+// nenhuma coluna sensível da lista fechada abaixo e as 37
+// views *_operational do conjunto íntegras (security_barrier,
+// dono app_owner) — resíduo de grant reaberto reprova. A
 // matriz fina de INSERT/UPDATE/DELETE legítimos continua
 // conferida por contagem impressa + testes da 042, não só pelo
 // catálogo: grant legítimo e resíduo têm a mesma forma.
@@ -40,6 +44,138 @@ export const APP_ROLES = [
 const SERVER_ROLES = ["app_server", "app_job"];
 
 const DESTRUCTIVE = ["TRUNCATE", "REFERENCES", "TRIGGER"];
+
+// Lista fechada A1 (migration 045): colunas sensíveis das 37
+// tabelas mistas. authenticated NÃO pode ter SELECT nelas na
+// base — leitura só pela view *_operational mascarada ou por
+// função definer. Espelha o mapa embutido na 045; divergência
+// entre os dois é defeito (teste security-a1-views confere).
+export const A1_SENSITIVE_COLUMNS = {
+  customers: [
+    "name", "legal_name", "document", "birthday_month", "birthday_day",
+    "birthday_year", "preferences", "dietary_restrictions", "notes",
+    "tags", "marketing_consent_at", "marketing_consent_source",
+    "legacy_id"
+  ],
+  customer_contacts: ["value", "normalized_value", "notes"],
+  customer_addresses: [
+    "label", "zip_code", "street", "number", "complement", "district",
+    "city", "state", "reference"
+  ],
+  suppliers: [
+    "phone", "email", "notes", "legal_name", "document",
+    "state_registration", "address_street", "address_number",
+    "address_complement", "address_district", "address_city",
+    "address_state", "address_zip", "payment_terms", "min_order_value",
+    "delivery_fee"
+  ],
+  supplier_contacts: ["name", "phone", "whatsapp", "email"],
+  sales_orders: [
+    "rejection_notes", "customer_snapshot", "delivery_address_snapshot",
+    "settings_snapshot", "terms_snapshot", "subtotal_amount",
+    "item_discount_amount", "order_discount_value",
+    "order_discount_amount", "order_discount_reason",
+    "delivery_fee_amount", "total_amount", "deposit_required_amount",
+    "deposit_required_pct_snapshot", "deposit_waiver_reason", "notes",
+    "internal_notes", "cancellation_notes", "idempotency_key",
+    "payload_hash", "legacy_id"
+  ],
+  sales_order_items: [
+    "customization", "notes", "unit_price", "gross_amount",
+    "discount_amount", "net_amount", "price_source",
+    "manual_price_reason", "addon_snapshot"
+  ],
+  sales_order_payments: [
+    "amount", "external_reference", "notes", "proof_attachment_id",
+    "idempotency_key", "payload_hash", "legacy_id", "fee_amount"
+  ],
+  sales_order_events: ["reason", "summary", "idempotency_key"],
+  stock_item_balances: ["average_unit_cost", "total_value"],
+  stock_lots: ["acquisition_unit_cost"],
+  stock_movement_lines: [
+    "unit_cost", "total_cost", "average_cost_before",
+    "average_cost_after"
+  ],
+  stock_operations: ["idempotency_key", "payload_hash", "reason_notes"],
+  recipe_versions: [
+    "packaging_cost", "gas_cost", "energy_cost", "labor_rate",
+    "markup_pct", "water_cost"
+  ],
+  product_variants: [
+    "price_override", "target_markup_pct", "pricing_payment_method_id"
+  ],
+  product_variant_price_history: [
+    "old_price", "new_price", "pricing_snapshot_id", "reason"
+  ],
+  purchase_orders: [
+    "payment_terms", "freight_amount", "discount_amount",
+    "other_costs_amount", "subtotal_amount", "total_amount", "notes",
+    "cancel_reason", "idempotency_key", "payload_hash"
+  ],
+  purchase_order_items: ["package_price", "unit_price", "line_total"],
+  goods_receipts: [
+    "document_number", "reason", "notes", "freight_amount",
+    "discount_amount", "other_costs_amount", "subtotal_amount",
+    "total_amount", "idempotency_key", "payload_hash"
+  ],
+  goods_receipt_items: [
+    "unit_price", "goods_amount", "allocated_freight",
+    "allocated_discount", "allocated_other_costs",
+    "acquisition_total_amount", "acquisition_unit_cost_base"
+  ],
+  production_outputs: ["unit_cost", "idempotency_key", "payload_hash"],
+  production_shopping_lists: [
+    "scope", "notes", "idempotency_key", "payload_hash"
+  ],
+  production_shopping_list_items: [
+    "supplier_name_snapshot", "package_price", "unit_price",
+    "estimated_amount", "origins"
+  ],
+  product_images: ["storage_path"],
+  recipe_images: ["storage_path"],
+  storefront_settings: [
+    "logo_storage_path", "whatsapp", "instagram", "pickup_address"
+  ],
+  storefront_coupons: [
+    "code", "value", "max_discount_amount", "min_subtotal_amount"
+  ],
+  storefront_coupon_redemptions: [
+    "contact_hash", "discount_amount", "shipping_discount_amount",
+    "idempotency_key"
+  ],
+  storefront_checkout_quotes: [
+    "token_hash", "cart", "cart_hash", "coupon_code", "subtotal_amount",
+    "addons_amount", "discount_amount", "shipping_discount_amount",
+    "delivery_fee_amount", "total_amount", "deposit_amount", "snapshot"
+  ],
+  storefront_orders: [
+    "tracking_token_hash", "deposit_amount", "proof_attachment_id",
+    "settings_snapshot", "idempotency_key", "payload_hash",
+    "verification_external_reference", "proof_rejection_reason"
+  ],
+  storefront_payment_events: [
+    "reason", "attachment_id", "payment_id", "idempotency_key",
+    "payload_hash", "metadata"
+  ],
+  storefront_reviews: [
+    "moderation_reason", "idempotency_key", "payload_hash"
+  ],
+  financial_accounts: ["opening_balance", "notes"],
+  inventory_count_lines: ["expected_qty"],
+  sales_attachments: [
+    "storage_path", "original_name", "sha256", "legacy_id",
+    "delete_reason"
+  ],
+  company_sales_settings: [
+    "deposit_required_pct", "deposit_min_amount",
+    "default_delivery_fee", "discount_limit_pct", "message_templates"
+  ],
+  storefront_calendar_exceptions: ["internal_reason"],
+};
+
+export const A1_OPERATIONAL_VIEWS = Object.keys(
+  A1_SENSITIVE_COLUMNS,
+).map((t) => `${t}_operational`);
 
 /** Coleta a fotografia de catálogo relevante (somente leitura). */
 export async function collectInventory(client) {
@@ -286,6 +422,46 @@ export async function collectInventory(client) {
         and has_function_privilege(r.rolname, p.oid, 'EXECUTE')`,
   );
 
+  // A1 (045): SELECT sensível de authenticated na base e
+  // integridade das views mascaradas. VALUES/unnest com LEFT
+  // JOIN: objeto ausente vira linha (falha na trava), não erro
+  // de coleta — inventário "antes" continua fotografável.
+  const a1Pairs = Object.entries(A1_SENSITIVE_COLUMNS).flatMap(
+    ([tbl, cols]) => cols.map((col) => [tbl, col]),
+  );
+  const a1Values = a1Pairs
+    .map((_, i) => `($${2 * i + 1},$${2 * i + 2})`)
+    .join(",");
+  const authExists = roles.some((r) => r.rolname === "authenticated");
+  const a1Sensitive = await q(
+    `select s.tbl, s.col,
+       (a.attname is not null) as col_exists,
+       case when a.attname is null or not $${2 * a1Pairs.length + 1}
+              then false
+            else has_column_privilege('authenticated', c.oid,
+                                      s.col, 'SELECT') end
+         as auth_select
+     from (values ${a1Values}) s(tbl, col)
+     left join pg_namespace n on n.nspname = 'public'
+     left join pg_class c on c.relnamespace = n.oid
+          and c.relname = s.tbl and c.relkind = 'r'
+     left join pg_attribute a on a.attrelid = c.oid
+          and a.attname = s.col and a.attnum > 0
+          and not a.attisdropped`,
+    [...a1Pairs.flat(), authExists],
+  );
+  const a1Views = await q(
+    `select v.view, (c.relname is not null) as view_exists,
+       pg_get_userbyid(c.relowner) as owner,
+       coalesce(c.reloptions, '{}'::text[])
+         @> array['security_barrier=true'] as security_barrier
+     from unnest($1::text[]) v(view)
+     left join pg_namespace n on n.nspname = 'public'
+     left join pg_class c on c.relnamespace = n.oid
+          and c.relname = v.view and c.relkind = 'v'`,
+    [A1_OPERATIONAL_VIEWS],
+  );
+
   return {
     settings,
     roles,
@@ -303,6 +479,7 @@ export async function collectInventory(client) {
     functionOwners,
     identityHelpers,
     bootstrapExecute,
+    a1: { sensitive: a1Sensitive, views: a1Views },
     maintainChecked: maintain,
   };
 }
@@ -546,6 +723,40 @@ export function evaluateGate(inv) {
         "(043: só authenticated com claims válidas)");
   }
 
+  // A1 (045): coluna sensível legível direto por authenticated
+  // ou view mascarada ausente/aberta reprova a rodada. Fixture
+  // antiga sem o bloco a1 não ganha falha nova (compatível).
+  for (const s of inv.a1?.sensitive ?? []) {
+    if (!s.col_exists) {
+      failures.push(
+        `coluna sensível A1 ausente no catálogo: ${s.tbl}.${s.col} ` +
+          "(mapa da 045 diverge do schema)",
+      );
+    } else if (s.auth_select) {
+      failures.push(
+        "authenticated tem SELECT em coluna sensível A1 " +
+          `${s.tbl}.${s.col} (045: só via view mascarada/função)`,
+      );
+    }
+  }
+  for (const v of inv.a1?.views ?? []) {
+    if (!v.view_exists) {
+      failures.push(`view A1 ausente: public.${v.view} (045)`);
+    } else {
+      if (!v.security_barrier) {
+        failures.push(
+          `view A1 sem security_barrier: public.${v.view} (045)`,
+        );
+      }
+      if (v.owner !== "app_owner") {
+        failures.push(
+          `view A1 com dono ${v.owner}: public.${v.view} ` +
+            "(esperado app_owner, 045)",
+        );
+      }
+    }
+  }
+
   return { failures, warnings };
 }
 
@@ -607,6 +818,22 @@ export function formatInventory(inv, label) {
           ")"
         : ""),
   );
+  if (inv.a1) {
+    const sensOpen = inv.a1.sensitive.filter(
+      (s) => s.auth_select,
+    ).length;
+    const viewsOk = inv.a1.views.filter(
+      (v) =>
+        v.view_exists && v.security_barrier &&
+        v.owner === "app_owner",
+    ).length;
+    lines.push(
+      `  A1 (045): SELECT sensível p/ authenticated em ` +
+        `${sensOpen}/${inv.a1.sensitive.length} coluna(s); ` +
+        `views operacionais íntegras ` +
+        `${viewsOk}/${inv.a1.views.length}`,
+    );
+  }
   return lines.join("\n");
 }
 

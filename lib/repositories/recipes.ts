@@ -2,7 +2,9 @@ import type { Database, Tx } from "@/lib/db/client";
 import {
   audit, mapDbError, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
-import { requireCosts } from "@/lib/repositories/permissions";
+import {
+  rereadRowTx, requireCosts,
+} from "@/lib/repositories/permissions";
 import { slugify, type UnitCode } from "@/lib/domain/units";
 import { Dec } from "@/lib/domain/decimal";
 import {
@@ -169,7 +171,7 @@ export async function loadVersionNode(
   tx: Tx, ctx: Ctx, versionId: string, path: string[] = [],
 ): Promise<RecipeCostNode> {
   const v = (await tx.query(
-    `select v.*, r.name as recipe_name from public.recipe_versions v
+    `select v.*, r.name as recipe_name from public.recipe_versions_operational v
      join public.recipes r on r.company_id=v.company_id and r.id=v.recipe_id
      where v.company_id=$1 and v.id=$2`, [ctx.companyId, versionId])).rows[0] as any;
   if (!v) throw new ApiError(404, "versao_nao_encontrada", "Versão de receita não encontrada nesta empresa.");
@@ -292,7 +294,7 @@ async function assertNoCycle(
     `select distinct v.recipe_id as mother_id, i.component_recipe_id
      from public.recipe_items i
      join public.recipe_sections s on s.company_id=i.company_id and s.id=i.section_id
-     join public.recipe_versions v on v.company_id=s.company_id and v.id=s.recipe_version_id
+     join public.recipe_versions_operational v on v.company_id=s.company_id and v.id=s.recipe_version_id
      where i.company_id=$1 and i.item_type='receita'`, [ctx.companyId])).rows as any[]) {
     const list = edges.get(e.mother_id) ?? [];
     if (!list.includes(e.component_recipe_id)) list.push(e.component_recipe_id);
@@ -362,7 +364,7 @@ async function resolvePayload(
   if (componentVersionIds.length) {
     for (const r of (await tx.query(
       `select v.id, v.recipe_id, v.status, v.yield_qty, v.yield_unit_code, v.density_g_per_ml, r.name as recipe_name
-       from public.recipe_versions v
+       from public.recipe_versions_operational v
        join public.recipes r on r.company_id=v.company_id and r.id=v.recipe_id
        where v.company_id=$1 and v.id = any($2::uuid[]) and r.deleted_at is null`,
       [ctx.companyId, componentVersionIds])).rows as any[]) {
@@ -644,7 +646,7 @@ function shapeVariantLink(l: any) {
 const variantLinkSelect = `
   select l.*, v.name as variant_name, v.product_id, p.name as product_name
   from public.product_variant_recipes l
-  join public.product_variants v on v.company_id=l.company_id and v.id=l.product_variant_id
+  join public.product_variants_operational v on v.company_id=l.company_id and v.id=l.product_variant_id
   join public.products p on p.company_id=v.company_id and p.id=v.product_id`;
 
 async function variantLinksOf(tx: Tx, ctx: Ctx, recipeId: string) {
@@ -667,7 +669,7 @@ async function recipeRow(tx: Tx, ctx: Ctx, id: string) {
 
 async function versionsOf(tx: Tx, ctx: Ctx, recipeId: string) {
   return (await tx.query(
-    `select * from public.recipe_versions where company_id=$1 and recipe_id=$2
+    `select * from public.recipe_versions_operational where company_id=$1 and recipe_id=$2
      order by version_number desc`, [ctx.companyId, recipeId])).rows as any[];
 }
 
@@ -739,8 +741,8 @@ export async function recipeDetailTx(tx: Tx, ctx: Ctx, id: string) {
   }
 
   const images = (await tx.query(
-    `select id, storage_path, alt_text, mime_type, size_bytes, sort_order, is_primary, created_at
-     from public.recipe_images where company_id=$1 and recipe_id=$2 and deleted_at is null
+    `select id, alt_text, mime_type, size_bytes, sort_order, is_primary, created_at
+     from public.recipe_images_operational where company_id=$1 and recipe_id=$2 and deleted_at is null
      order by sort_order, created_at`, [ctx.companyId, id])).rows as any[];
   const variantLinks = await variantLinksOf(tx, ctx, id);
   const snapshots = ((await tx.query(
@@ -764,7 +766,7 @@ export async function recipeDetailTx(tx: Tx, ctx: Ctx, id: string) {
     referenceVersionId: reference?.id ?? null,
     cost,
     images: images.map((i) => ({
-      ...i, storagePath: i.storage_path, altText: i.alt_text, mimeType: i.mime_type,
+      ...i, altText: i.alt_text, mimeType: i.mime_type,
       sizeBytes: i.size_bytes, sortOrder: i.sort_order, isPrimary: i.is_primary,
     })),
     variantLinks,
@@ -796,7 +798,7 @@ export async function listRecipes(
       if (o.productId) {
         params.push(o.productId);
         where += ` and exists (select 1 from public.product_variant_recipes l
-          join public.product_variants v on v.company_id=l.company_id and v.id=l.product_variant_id
+          join public.product_variants_operational v on v.company_id=l.company_id and v.id=l.product_variant_id
           where l.company_id=r.company_id and l.recipe_id=r.id and l.deleted_at is null
             and v.product_id=$${params.length})`;
       }
@@ -878,14 +880,14 @@ export async function saveVariantLinkTx(
     throw new ApiError(400, "dados_invalidos", "scaleFactor: escala deve ser maior que zero.");
   }
   const variant = (await tx.query(
-    `select v.id from public.product_variants v
+    `select v.id from public.product_variants_operational v
      join public.products p on p.company_id=v.company_id and p.id=v.product_id
      where v.company_id=$1 and v.id=$2 and v.deleted_at is null and p.deleted_at is null`,
     [ctx.companyId, data.productVariantId])).rows[0] as any;
   if (!variant) throw new ApiError(400, "variacao_invalida", "Variação de produto não encontrada nesta empresa.");
   if (data.recipeVersionId) {
     const v = (await tx.query(
-      `select id from public.recipe_versions where company_id=$1 and recipe_id=$2 and id=$3`,
+      `select id from public.recipe_versions_operational where company_id=$1 and recipe_id=$2 and id=$3`,
       [ctx.companyId, recipeId, data.recipeVersionId])).rows[0];
     if (!v) throw new ApiError(400, "versao_invalida", "Versão fixada não pertence a esta receita.");
   }
@@ -1030,7 +1032,7 @@ export async function createSnapshotTx(
   let version: any;
   if (o.versionId) {
     version = (await tx.query(
-      `select * from public.recipe_versions where company_id=$1 and recipe_id=$2 and id=$3`,
+      `select * from public.recipe_versions_operational where company_id=$1 and recipe_id=$2 and id=$3`,
       [ctx.companyId, recipeId, o.versionId])).rows[0];
     if (!version) throw new ApiError(400, "versao_invalida", "Versão não pertence a esta receita.");
   } else {
@@ -1251,7 +1253,7 @@ export async function publishRecipe(
       const draftComponents = (await tx.query(
         `select distinct cr.name from public.recipe_items i
          join public.recipe_sections s on s.company_id=i.company_id and s.id=i.section_id
-         join public.recipe_versions cv on cv.company_id=i.company_id and cv.id=i.component_version_id
+         join public.recipe_versions_operational cv on cv.company_id=i.company_id and cv.id=i.component_version_id
          join public.recipes cr on cr.company_id=i.company_id and cr.id=i.component_recipe_id
          where i.company_id=$1 and s.recipe_version_id=$2 and i.item_type='receita'
            and cv.status='rascunho'`,
@@ -1304,7 +1306,7 @@ export async function deleteRecipe(db: Database, ctx: Ctx, id: string) {
       const asComponent = Number((await tx.query(
         `select count(*) total from public.recipe_items i
          join public.recipe_sections s on s.company_id=i.company_id and s.id=i.section_id
-         join public.recipe_versions v on v.company_id=s.company_id and v.id=s.recipe_version_id
+         join public.recipe_versions_operational v on v.company_id=s.company_id and v.id=s.recipe_version_id
          where i.company_id=$1 and i.component_recipe_id=$2 and v.recipe_id <> $2
            and v.status in ('rascunho','publicada')`,
         [ctx.companyId, id])).rows[0].total);
@@ -1354,18 +1356,23 @@ export async function addRecipeImage(
       requireWrite(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, recipeId);
       const count = Number((await tx.query(
-        `select count(*) total from public.recipe_images
+        `select count(*) total from public.recipe_images_operational
          where company_id=$1 and recipe_id=$2 and deleted_at is null`,
         [ctx.companyId, recipeId])).rows[0].total);
-      const row = (await tx.query(
+      const inserted = (await tx.query(
         `insert into public.recipe_images(company_id, recipe_id, storage_path, alt_text,
            mime_type, size_bytes, sort_order, is_primary)
-         values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
+         values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
         [ctx.companyId, recipeId, img.storagePath, img.altText ?? null, img.mimeType,
          img.sizeBytes, count, count === 0])).rows[0] as any;
+      // 2.7: relê pela view operacional; caminho de storage
+      // nunca sai no shape (só pela função definer ao servir).
+      const row = await rereadRowTx(
+        tx, ctx, "recipe_images", inserted.id);
       await audit(tx, ctx, "create", "recipe_images", row.id, { recipeId });
+      const { storage_path: _storagePath, ...safeRow } = row;
       return {
-        ...row, recipeId: row.recipe_id, storagePath: row.storage_path,
+        ...safeRow, recipeId: row.recipe_id,
         altText: row.alt_text, mimeType: row.mime_type, sizeBytes: row.size_bytes,
         sortOrder: row.sort_order, isPrimary: row.is_primary,
       };

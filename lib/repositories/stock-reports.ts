@@ -66,18 +66,18 @@ const movementSelect = `
     sup.name as supplier_name,
     i.name as ingredient_name, p.name as product_name,
     v.name as variant_name, s.item_kind, s.base_unit_code
-  from public.stock_movement_lines l
-  join public.stock_operations o
+  from public.stock_movement_lines_operational l
+  join public.stock_operations_operational o
     on o.company_id = l.company_id and o.id = l.operation_id
   join public.stock_items s
     on s.company_id = l.company_id and s.id = l.stock_item_id
-  join public.stock_lots lot
+  join public.stock_lots_operational lot
     on lot.company_id = l.company_id and lot.id = l.lot_id
-  left join public.suppliers sup
+  left join public.suppliers_operational sup
     on sup.company_id = l.company_id and sup.id = lot.supplier_id
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id`;
@@ -193,20 +193,20 @@ async function reportRows(
                 i.name as ingredient_name, p.name as product_name,
                 v.name as variant_name,
                 coalesce(ib.average_unit_cost, 0) as average_unit_cost
-         from public.stock_lots l
+         from public.stock_lots_operational l
          join public.stock_items s
            on s.company_id = l.company_id and s.id = l.stock_item_id
          left join public.stock_lot_balances b
            on b.company_id = l.company_id and b.lot_id = l.id
-         left join public.stock_item_balances ib
+         left join public.stock_item_balances_operational ib
            on ib.company_id = l.company_id
           and ib.stock_item_id = l.stock_item_id
           and ib.location_id = l.location_id
-         left join public.suppliers sup
+         left join public.suppliers_operational sup
            on sup.company_id = l.company_id and sup.id = l.supplier_id
          left join public.ingredients i
            on i.company_id = s.company_id and i.id = s.ingredient_id
-         left join public.product_variants v
+         left join public.product_variants_operational v
            on v.company_id = s.company_id and v.id = s.product_variant_id
          left join public.products p
            on p.company_id = v.company_id and p.id = v.product_id
@@ -237,10 +237,10 @@ async function reportRows(
             qtyReserved: Number(l.qty_reserved),
             acquisitionUnitCost: Number(l.acquisition_unit_cost),
             averageUnitCost: Number(l.average_unit_cost),
-            valueAtAverage: qty.mul(String(l.average_unit_cost))
+            valueAtAverage: qty.mul(String(l.average_unit_cost ?? 0))
               .toNumber(),
             valueAtAcquisition: qty
-              .mul(String(l.acquisition_unit_cost)).toNumber(),
+              .mul(String(l.acquisition_unit_cost ?? 0)).toNumber(),
           };
         })
         .filter((r) => r.daysToExpiry <= 30 || r.expiryBucket === "vencido");
@@ -302,7 +302,8 @@ async function reportRows(
       const params: unknown[] = [ctx.companyId];
       let where = `c.company_id = $1
         and coalesce(l.recount_qty, l.counted_qty) is not null
-        and coalesce(l.recount_qty, l.counted_qty) <> l.expected_qty`;
+        and coalesce(app.inventory_line_divergence_qty(
+              l.company_id, l.id), 0) <> 0`;
       if (o.stockItemId) {
         params.push(o.stockItemId);
         where += ` and l.stock_item_id = $${params.length}`;
@@ -321,21 +322,23 @@ async function reportRows(
                 s.item_kind, s.base_unit_code,
                 i.name as ingredient_name, p.name as product_name,
                 v.name as variant_name, lot.lot_code,
-                coalesce(b.average_unit_cost, 0) as average_unit_cost
-         from public.inventory_count_lines l
+                coalesce(b.average_unit_cost, 0) as average_unit_cost,
+                app.inventory_line_divergence_qty(
+                  l.company_id, l.id) as divergence_qty_calc
+         from public.inventory_count_lines_operational l
          join public.inventory_counts c
            on c.company_id = l.company_id and c.id = l.inventory_count_id
          join public.stock_items s
            on s.company_id = l.company_id and s.id = l.stock_item_id
-         left join public.stock_lots lot
+         left join public.stock_lots_operational lot
            on lot.company_id = l.company_id and lot.id = l.lot_id
-         left join public.stock_item_balances b
+         left join public.stock_item_balances_operational b
            on b.company_id = l.company_id
           and b.stock_item_id = l.stock_item_id
           and b.location_id = l.location_id
          left join public.ingredients i
            on i.company_id = s.company_id and i.id = s.ingredient_id
-         left join public.product_variants v
+         left join public.product_variants_operational v
            on v.company_id = s.company_id and v.id = s.product_variant_id
          left join public.products p
            on p.company_id = v.company_id and p.id = v.product_id
@@ -346,7 +349,11 @@ async function reportRows(
       const shaped = rows.map((r) => {
         const expected = dec(r.expected_qty);
         const final = dec(r.recount_qty ?? r.counted_qty);
-        const divergence = final.sub(expected);
+        // 2.7: divergência via definer (esperado mascarado
+        // p/ viewer/contagem cega não zera o relatório).
+        const divergence = r.divergence_qty_calc === null
+          || r.divergence_qty_calc === undefined
+          ? final.sub(expected) : dec(r.divergence_qty_calc);
         return {
           inventoryCountId: r.inventory_count_id,
           countStatus: r.count_status,
@@ -359,7 +366,9 @@ async function reportRows(
           baseUnitCode: r.base_unit_code,
           lotId: r.lot_id,
           lotCode: r.lot_code ?? null,
-          expectedQty: expected.toNumber(),
+          expectedQty: (r.expected_qty === null
+            || r.expected_qty === undefined
+            ? final.sub(divergence) : expected).toNumber(),
           countedQty: r.counted_qty === null
             ? null : Number(r.counted_qty),
           recountQty: r.recount_qty === null

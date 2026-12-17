@@ -196,8 +196,8 @@ async function orderMarginsTx(
        o.delivered_at, o.total_amount, o.delivery_fee_amount,
        o.origin, o.customer_id,
        cu.name as customer_name
-     from public.sales_orders o
-     join public.customers cu
+     from public.sales_orders_operational o
+     join public.customers_operational cu
        on cu.company_id=o.company_id and cu.id=o.customer_id
      where o.company_id=$1 and o.document_kind='encomenda'
        and o.deleted_at is null and o.status='entregue'
@@ -215,7 +215,7 @@ async function orderMarginsTx(
          on c.company_id=p.company_id and c.id=p.category_id
        where p.company_id=$1
          and (p.sales_order_id=$2 or p.sales_order_payment_id in (
-           select id from public.sales_order_payments
+           select id from public.sales_order_payments_operational
            where company_id=$1 and sales_order_id=$2))
        group by c.system_key`,
       [ctx.companyId, order.id])).rows as any[];
@@ -237,12 +237,12 @@ async function orderMarginsTx(
     const deliveryCostCents = cents(delivery.total);
     const flags = (await tx.query(
       `select
-         exists (select 1 from public.sales_order_items i
+         exists (select 1 from public.sales_order_items_operational i
            where i.company_id=$1 and i.sales_order_id=$2
              and i.deleted_at is null
              and i.stock_consumption_mode='sem_controle')
            as uncontrolled,
-         exists (select 1 from public.sales_order_items i
+         exists (select 1 from public.sales_order_items_operational i
            where i.company_id=$1 and i.sales_order_id=$2
              and i.deleted_at is null
              and i.stock_consumption_mode <> 'sem_controle')
@@ -310,7 +310,7 @@ async function productMarginsTx(
       `select i.id, i.product_id, i.product_variant_id,
          i.name_snapshot, i.variant_name_snapshot,
          i.size_label_snapshot, i.quantity, i.net_amount
-       from public.sales_order_items i
+       from public.sales_order_items_operational i
        where i.company_id=$1 and i.sales_order_id=$2
          and i.deleted_at is null
        order by i.sort_order, i.created_at`,
@@ -395,7 +395,7 @@ async function reportTx(
        (s.settled_at at time zone $4)::date as day,
        s.account_id, a.name as account_name
      from public.financial_settlements s
-     join public.financial_accounts a
+     join public.financial_accounts_operational a
        on a.company_id=s.company_id and a.id=s.account_id
      where s.company_id=$1
        and (s.settled_at at time zone $4)::date
@@ -436,7 +436,7 @@ async function reportTx(
          then case when s.direction='entrada'
            then s.amount else -s.amount end else 0 end),0)
          as until_net
-     from public.financial_accounts a
+     from public.financial_accounts_operational a
      left join public.financial_settlements s
        on s.company_id=a.company_id and s.account_id=a.id
      where a.company_id=$1
@@ -523,7 +523,7 @@ async function reportTx(
   // Previsto a partir de hoje (realizado atual + vencimentos).
   const balanceRow = (await tx.query(
     `select coalesce(sum(b.balance),0) as balance
-     from public.financial_accounts a
+     from public.financial_accounts_operational a
      join public.financial_account_balances b
        on b.company_id=a.company_id and b.account_id=a.id
      where a.company_id=$1 and a.is_active`,
@@ -574,12 +574,12 @@ async function reportTx(
 
   const pendencyRow = (await tx.query(
     `select
-       (select count(*) from public.sales_order_payments
-         where company_id=$1
-           and method in ('cartao_credito','cartao_debito')
-           and kind in ('sinal','saldo','parcial')
-           and fee_amount is null
-           and (paid_at at time zone $4)::date
+       (select count(*) from public.sales_order_payments_operational p
+         where p.company_id=$1
+           and p.method in ('cartao_credito','cartao_debito')
+           and p.kind in ('sinal','saldo','parcial')
+           and app.sales_payment_fee(p.company_id, p.id) is null
+           and (p.paid_at at time zone $4)::date
              between $2::date and $3::date) as card_fee_unknown,
        (select coalesce(sum(amount),0) from public.financial_entries
          where company_id=$1 and cancelled_at is null

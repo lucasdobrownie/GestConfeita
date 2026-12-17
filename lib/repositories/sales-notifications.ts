@@ -59,16 +59,16 @@ const MANAGED_TYPES = [
 
 const ORDER_SELECT = `
   select o.*, c.name as live_customer_name, pay.*
-  from public.sales_orders o
-  join public.customers c
+  from public.sales_orders_operational o
+  join public.customers_operational c
     on c.company_id = o.company_id and c.id = o.customer_id
   ${PAYMENT_AGG_LATERAL}`;
 
 function summaryOf(row: any) {
   return summarizePayments({
     documentKind: row.document_kind, status: row.status,
-    totalCents: toCents(String(row.total_amount)),
-    depositRequiredCents: toCents(String(row.deposit_required_amount)),
+    totalCents: toCents(String(row.total_amount ?? 0)),
+    depositRequiredCents: toCents(String(row.deposit_required_amount ?? 0)),
     totals: paymentTotalsFromRow(row),
   });
 }
@@ -217,7 +217,7 @@ export async function syncNotificationsTx(
   const customers = (await tx.query(
     `select id, name, birthday_month, birthday_day,
        marketing_consent_at
-     from public.customers
+     from public.customers_operational
      where company_id=$1 and deleted_at is null
        and anonymized_at is null and status='ativo'
        and birthday_month is not null and birthday_day is not null
@@ -487,7 +487,7 @@ export async function getSalesAgenda(
       const customers = (await tx.query(
         `select id, name, birthday_month, birthday_day, status,
            marketing_consent_at
-         from public.customers
+         from public.customers_operational
          where company_id=$1 and deleted_at is null
            and anonymized_at is null and status='ativo'
            and birthday_month is not null and birthday_day is not null

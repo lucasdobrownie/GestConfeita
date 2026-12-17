@@ -467,7 +467,7 @@ export async function operationsAnalytics(
          coalesce(sum(qty_good),0) as boa,
          coalesce(sum(qty_lost),0) as perdida,
          count(*)::int as saidas
-       from public.production_outputs
+       from public.production_outputs_operational
        where company_id=$1 and status <> 'estornada'
          and (created_at at time zone $2)::date
            between $3::date and $4::date
@@ -499,7 +499,7 @@ export async function operationsAnalytics(
       `select o.name_snapshot as produto, ou.commercial_unit,
          coalesce(sum(ou.qty_good),0) as boa,
          coalesce(sum(ou.qty_lost),0) as perdida
-       from public.production_outputs ou
+       from public.production_outputs_operational ou
        join public.production_orders o
          on o.company_id=ou.company_id
         and o.id=ou.production_order_id
@@ -702,7 +702,7 @@ export async function operationsAnalytics(
       bal as (
         select stock_item_id, sum(total_value) as total_value,
           max(last_movement_at) as last_movement_at
-        from public.stock_item_balances
+        from public.stock_item_balances_operational
         where company_id=$1 group by stock_item_id
       ),
       items as (
@@ -733,7 +733,7 @@ export async function operationsAnalytics(
         from public.stock_items s
         left join public.ingredients i
           on i.company_id=s.company_id and i.id=s.ingredient_id
-        left join public.product_variants v
+        left join public.product_variants_operational v
           on v.company_id=s.company_id
          and v.id=s.product_variant_id
         left join public.products p
@@ -1007,18 +1007,18 @@ export async function operationsAnalytics(
          case when coalesce(ib.qty_on_hand,0) > 0
            then b.qty_on_hand * ib.total_value / ib.qty_on_hand
            else 0 end as valor
-       from public.stock_lots l
+       from public.stock_lots_operational l
        join public.stock_lot_balances b
          on b.company_id=l.company_id and b.lot_id=l.id
        join public.stock_items s
          on s.company_id=l.company_id and s.id=l.stock_item_id
-       left join public.stock_item_balances ib
+       left join public.stock_item_balances_operational ib
          on ib.company_id=l.company_id
         and ib.stock_item_id=l.stock_item_id
         and ib.location_id=l.location_id
        left join public.ingredients i
          on i.company_id=s.company_id and i.id=s.ingredient_id
-       left join public.product_variants v
+       left join public.product_variants_operational v
          on v.company_id=s.company_id
         and v.id=s.product_variant_id
        left join public.products p
@@ -1073,10 +1073,10 @@ export async function operationsAnalytics(
            coalesce(-sum(l.total_cost) filter (
              where eff.kind='ajuste_inventario'
            ),0) as ajuste_valor
-         from public.stock_movement_lines l
-         join public.stock_operations o
+         from public.stock_movement_lines_operational l
+         join public.stock_operations_operational o
            on o.company_id=l.company_id and o.id=l.operation_id
-         left join public.stock_operations orig
+         left join public.stock_operations_operational orig
            on orig.company_id=o.company_id
           and orig.id=o.reversal_of_id
          cross join lateral (
@@ -1116,10 +1116,10 @@ export async function operationsAnalytics(
          coalesce(-sum(l.total_cost) filter (
            where eff.kind in ('perda','vencimento')
          ),0) as perda_valor
-       from public.stock_movement_lines l
-       join public.stock_operations o
+       from public.stock_movement_lines_operational l
+       join public.stock_operations_operational o
          on o.company_id=l.company_id and o.id=l.operation_id
-       left join public.stock_operations orig
+       left join public.stock_operations_operational orig
          on orig.company_id=o.company_id
         and orig.id=o.reversal_of_id
        cross join lateral (
@@ -1131,7 +1131,7 @@ export async function operationsAnalytics(
          on s.company_id=l.company_id and s.id=l.stock_item_id
        left join public.ingredients i
          on i.company_id=s.company_id and i.id=s.ingredient_id
-       left join public.product_variants v
+       left join public.product_variants_operational v
          on v.company_id=s.company_id
         and v.id=s.product_variant_id
        left join public.products p
@@ -1213,38 +1213,38 @@ export async function operationsAnalytics(
       const giroRow = (await q(
         `select
            (select coalesce(sum(total_value),0)
-              from public.stock_item_balances
+              from public.stock_item_balances_operational
              where company_id=$1) as valor_atual,
            (select coalesce(sum(l.total_cost),0)
-              from public.stock_movement_lines l
+              from public.stock_movement_lines_operational l
              where l.company_id=$1) as livro_total,
            (select coalesce(sum(l.total_cost),0)
-              from public.stock_movement_lines l
-              join public.stock_operations o
+              from public.stock_movement_lines_operational l
+              join public.stock_operations_operational o
                 on o.company_id=l.company_id
                and o.id=l.operation_id
              where l.company_id=$1
                and (o.occurred_at at time zone $2)::date
                  > $4::date) as depois_do_periodo,
            (select coalesce(sum(l.total_cost),0)
-              from public.stock_movement_lines l
-              join public.stock_operations o
+              from public.stock_movement_lines_operational l
+              join public.stock_operations_operational o
                 on o.company_id=l.company_id
                and o.id=l.operation_id
              where l.company_id=$1
                and (o.occurred_at at time zone $2)::date
                  >= $3::date) as do_inicio_em_diante,
            (select count(*)::int
-              from public.stock_item_balances b
+              from public.stock_item_balances_operational b
              where b.company_id=$1 and b.qty_on_hand <> 0
                and not exists (
-                 select 1 from public.stock_movement_lines l
+                 select 1 from public.stock_movement_lines_operational l
                  where l.company_id=b.company_id
                    and l.stock_item_id=b.stock_item_id))
              as saldo_sem_livro,
            (select count(*)::int
-              from public.stock_movement_lines l
-              join public.stock_operations o
+              from public.stock_movement_lines_operational l
+              join public.stock_operations_operational o
                 on o.company_id=l.company_id
                and o.id=l.operation_id
              where l.company_id=$1 and l.unit_cost = 0
@@ -1302,7 +1302,7 @@ export async function operationsAnalytics(
     // ----------------------- compras e fornecedores (§3.6)
     if (supplierId) {
       const supplierRow = (await q(
-        `select name from public.suppliers
+        `select name from public.suppliers_operational
          where company_id=$1 and id=$2`,
         [ctx.companyId, supplierId]))[0];
       if (!supplierRow) {
@@ -1327,8 +1327,8 @@ export async function operationsAnalytics(
            then (poi.ordered_qty - poi.received_qty
              - poi.cancelled_qty) * poi.unit_price
            else 0 end),0) as valor_restante
-       from public.purchase_orders po
-       left join public.purchase_order_items poi
+       from public.purchase_orders_operational po
+       left join public.purchase_order_items_operational poi
          on poi.company_id=po.company_id
         and poi.purchase_order_id=po.id
        where po.company_id=$1
@@ -1382,8 +1382,8 @@ export async function operationsAnalytics(
                and (gr.received_at at time zone $2)::date
                  <= po.expected_delivery_date)::int as no_prazo,
            (select count(*)::int
-              from public.goods_receipt_items gri
-              join public.goods_receipts gr2
+              from public.goods_receipt_items_operational gri
+              join public.goods_receipts_operational gr2
                 on gr2.company_id=gri.company_id
                and gr2.id=gri.goods_receipt_id
              where gri.company_id=$1 and gr2.status='postado'
@@ -1394,8 +1394,8 @@ export async function operationsAnalytics(
                  between $3::date and $4::date) as recusas_linhas,
            (select coalesce(sum(gri.rejected_qty
                 * gri.unit_price),0)
-              from public.goods_receipt_items gri
-              join public.goods_receipts gr2
+              from public.goods_receipt_items_operational gri
+              join public.goods_receipts_operational gr2
                 on gr2.company_id=gri.company_id
                and gr2.id=gri.goods_receipt_id
              where gri.company_id=$1 and gr2.status='postado'
@@ -1404,8 +1404,8 @@ export async function operationsAnalytics(
                  or gr2.supplier_id=$5::uuid)
                and (gr2.received_at at time zone $2)::date
                  between $3::date and $4::date) as recusas_valor
-         from public.goods_receipts gr
-         left join public.purchase_orders po
+         from public.goods_receipts_operational gr
+         left join public.purchase_orders_operational po
            on po.company_id=gr.company_id
           and po.id=gr.purchase_order_id
          where gr.company_id=$1 and gr.status='postado'
@@ -1497,8 +1497,8 @@ export async function operationsAnalytics(
       `select sup.name as fornecedor,
          count(distinct gr.id)::int as recebimentos,
          coalesce(sum(gr.total_amount),0) as valor
-       from public.goods_receipts gr
-       join public.suppliers sup
+       from public.goods_receipts_operational gr
+       join public.suppliers_operational sup
          on sup.company_id=gr.company_id and sup.id=gr.supplier_id
        where gr.company_id=$1 and gr.status='postado'
          and ($5::uuid is null or gr.supplier_id=$5::uuid)
@@ -1577,7 +1577,7 @@ export async function operationsAnalytics(
          from ranked cur
          join ranked prev
            on prev.ingredient_id=cur.ingredient_id and prev.rn=2
-         left join public.suppliers sup
+         left join public.suppliers_operational sup
            on sup.company_id=$1 and sup.id=cur.supplier_id
          where cur.rn=1 and prev.unit_cost_base > 0`,
         [ctx.companyId, supplierId, now.toISOString()]);

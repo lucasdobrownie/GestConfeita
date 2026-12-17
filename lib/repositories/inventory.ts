@@ -48,21 +48,21 @@ function mapInventoryDbError(e: unknown): never {
 
 const countSelect = `
   select c.*, loc.name as location_name, cat.name as category_name,
-    (select count(*) from public.inventory_count_lines l
+    (select count(*) from public.inventory_count_lines_operational l
       where l.company_id = c.company_id
         and l.inventory_count_id = c.id) as lines_count,
-    (select count(*) from public.inventory_count_lines l
+    (select count(*) from public.inventory_count_lines_operational l
       where l.company_id = c.company_id
         and l.inventory_count_id = c.id
         and coalesce(l.recount_qty, l.counted_qty) is not null)
       as counted_count,
-    (select count(*) from public.inventory_count_lines l
+    (select count(*) from public.inventory_count_lines_operational l
       where l.company_id = c.company_id
         and l.inventory_count_id = c.id
         and coalesce(l.recount_qty, l.counted_qty) is not null
         and coalesce(l.recount_qty, l.counted_qty) <> l.expected_qty)
       as divergence_count,
-    (select count(*) from public.inventory_count_lines l
+    (select count(*) from public.inventory_count_lines_operational l
       where l.company_id = c.company_id
         and l.inventory_count_id = c.id and l.needs_review)
       as needs_review_count
@@ -111,18 +111,18 @@ const lineSelect = `
     v.name as variant_name, lot.lot_code, lot.expires_at as lot_expires_at,
     lot.status as lot_status,
     coalesce(b.average_unit_cost, 0) as average_unit_cost
-  from public.inventory_count_lines l
+  from public.inventory_count_lines_operational l
   join public.stock_items s
     on s.company_id = l.company_id and s.id = l.stock_item_id
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id
-  left join public.stock_lots lot
+  left join public.stock_lots_operational lot
     on lot.company_id = l.company_id and lot.id = l.lot_id
-  left join public.stock_item_balances b
+  left join public.stock_item_balances_operational b
     on b.company_id = l.company_id and b.stock_item_id = l.stock_item_id
    and b.location_id = l.location_id`;
 
@@ -322,7 +322,7 @@ export async function createInventoryCount(
          from public.stock_items s
          left join public.ingredients i
            on i.company_id = s.company_id and i.id = s.ingredient_id
-         left join public.product_variants v
+         left join public.product_variants_operational v
            on v.company_id = s.company_id and v.id = s.product_variant_id
          left join public.products p
            on p.company_id = v.company_id and p.id = v.product_id
@@ -352,7 +352,7 @@ export async function createInventoryCount(
       for (const item of items) {
         const lots = (await tx.query(
           `select l.id, coalesce(b.qty_on_hand, 0) as qty,
-                  (select count(*) from public.stock_movement_lines m
+                  (select count(*) from public.stock_movement_lines_operational m
                     where m.company_id = l.company_id
                       and m.lot_id = l.id) as movement_count
            from public.stock_lots_operational l
@@ -366,7 +366,7 @@ export async function createInventoryCount(
         if (withBalance.length === 0) {
           const movementCount = Number((await tx.query(
             `select count(*) as total
-             from public.stock_movement_lines
+             from public.stock_movement_lines_operational
              where company_id = $1 and stock_item_id = $2
                and location_id = $3`,
             [ctx.companyId, item.id, location.id])).rows[0]?.total ?? 0);
@@ -417,7 +417,7 @@ export async function updateInventoryCountLines(
           "Contagem só se registra com a sessão em contagem/revisão. Inicie a sessão antes.");
       for (const line of data.lines as any[]) {
         const current = (await tx.query(
-          `select * from public.inventory_count_lines
+          `select * from public.inventory_count_lines_operational
            where company_id = $1 and inventory_count_id = $2 and id = $3`,
           [ctx.companyId, countId, line.lineId])).rows[0] as any;
         if (!current) throw new ApiError(404, "linha_nao_encontrada",
@@ -488,7 +488,7 @@ export async function transitionInventoryCount(
           throw new ApiError(409, "transicao_invalida",
             "Só sessão em contagem vai para revisão.");
         const pending = Number((await tx.query(
-          `select count(*) as total from public.inventory_count_lines
+          `select count(*) as total from public.inventory_count_lines_operational
            where company_id = $1 and inventory_count_id = $2
              and coalesce(recount_qty, counted_qty) is null`,
           [ctx.companyId, countId])).rows[0]?.total ?? 0);
@@ -540,7 +540,7 @@ async function assertReadyToPostTx(
   tx: Tx, ctx: Ctx, count: any, _opts: { forApproval?: boolean } = {},
 ) {
   const lines = (await tx.query(
-    `select * from public.inventory_count_lines
+    `select * from public.inventory_count_lines_operational
      where company_id = $1 and inventory_count_id = $2
      order by line_number`,
     [ctx.companyId, count.id])).rows as any[];
@@ -550,11 +550,19 @@ async function assertReadyToPostTx(
     "contagem_incompleta",
     `Faltam ${uncounted.length} linha(s) para contar.`,
     { lineIds: uncounted.map((l) => l.id) });
-  const withoutReason = lines.filter((l) => {
-    const final = dec(l.recount_qty ?? l.counted_qty);
-    return !final.sub(l.expected_qty).isZero()
-      && !l.divergence_reason?.trim();
-  });
+  // Divergência via definer (2.7): na contagem cega o esperado
+  // não aparece para quem conta, mas a validação de motivo
+  // continua exata sem revelar o valor.
+  const divergenceFlags = (await tx.query(
+    `select l.id,
+       app.inventory_line_has_divergence(l.company_id, l.id) as d
+     from public.inventory_count_lines_operational l
+     where l.company_id = $1 and l.inventory_count_id = $2`,
+    [ctx.companyId, count.id])).rows as any[];
+  const divergent = new Set(
+    divergenceFlags.filter((r) => r.d).map((r) => r.id));
+  const withoutReason = lines.filter((l) =>
+    divergent.has(l.id) && !l.divergence_reason?.trim());
   if (withoutReason.length > 0) throw new ApiError(400,
     "motivo_divergencia_obrigatorio",
     "Toda divergência exige motivo antes de aprovar/postar.",
@@ -602,10 +610,10 @@ export async function postInventoryCount(
         const current = Number((await tx.query(
           line.lot_id
             ? `select count(*) as total
-               from public.stock_movement_lines
+               from public.stock_movement_lines_operational
                where company_id = $1 and lot_id = $2`
             : `select count(*) as total
-               from public.stock_movement_lines
+               from public.stock_movement_lines_operational
                where company_id = $1 and stock_item_id = $2
                  and location_id = $3`,
           line.lot_id

@@ -202,18 +202,18 @@ function shapeAccount(r: any) {
   return {
     id: r.id, name: r.name, kind: r.kind,
     openingBalance: num(r.opening_balance),
-    openingBalanceCents: toCents(String(r.opening_balance)),
+    openingBalanceCents: toCents(String(r.opening_balance ?? 0)),
     openingDate: dateStr(r.opening_date),
     isActive: r.is_active, notes: r.notes,
     isDefault: r.is_default ?? false,
     isSystem: r.is_system ?? false,
     balance: r.balance === undefined ? undefined : num(r.balance),
     balanceCents: r.balance === undefined
-      ? undefined : toCents(String(r.balance)),
+      ? undefined : toCents(String(r.balance ?? 0)),
     totalInCents: r.total_in === undefined
-      ? undefined : toCents(String(r.total_in)),
+      ? undefined : toCents(String(r.total_in ?? 0)),
     totalOutCents: r.total_out === undefined
-      ? undefined : toCents(String(r.total_out)),
+      ? undefined : toCents(String(r.total_out ?? 0)),
     settlementsCount: r.settlements_count === undefined
       ? undefined : Number(r.settlements_count),
     createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
@@ -303,9 +303,9 @@ export const ENTRY_SELECT = `
     on b.company_id = e.company_id and b.entry_id = e.id
   left join public.financial_categories c
     on c.company_id = e.company_id and c.id = e.category_id
-  left join public.customers cu
+  left join public.customers_operational cu
     on cu.company_id = e.company_id and cu.id = e.customer_id
-  left join public.suppliers su
+  left join public.suppliers_operational su
     on su.company_id = e.company_id and su.id = e.supplier_id`;
 export const SETTLEMENT_SELECT = `
   select s.*, b.allocated_amount, b.reversed_amount, b.advance_amount,
@@ -314,13 +314,13 @@ export const SETTLEMENT_SELECT = `
   from public.financial_settlements s
   join public.financial_settlement_balances b
     on b.company_id = s.company_id and b.settlement_id = s.id
-  join public.financial_accounts a
+  join public.financial_accounts_operational a
     on a.company_id = s.company_id and a.id = s.account_id
   left join public.financial_categories c
     on c.company_id = s.company_id and c.id = s.category_id
-  left join public.customers cu
+  left join public.customers_operational cu
     on cu.company_id = s.company_id and cu.id = s.customer_id
-  left join public.suppliers su
+  left join public.suppliers_operational su
     on su.company_id = s.company_id and su.id = s.supplier_id`;
 
 export async function entryTx(tx: Tx, ctx: Ctx, id: string) {
@@ -379,7 +379,7 @@ export async function listFinanceAccounts(db: Database, ctx: Ctx) {
       const rows = (await tx.query(
         `select a.*, b.balance, b.total_in, b.total_out,
            b.settlements_count
-         from public.financial_accounts a
+         from public.financial_accounts_operational a
          join public.financial_account_balances b
            on b.company_id = a.company_id and b.account_id = a.id
          where a.company_id=$1
@@ -405,7 +405,7 @@ export async function saveFinanceAccount(
       let row: any;
       if (id) {
         const current = (await tx.query(
-          `select * from public.financial_accounts
+          `select * from public.financial_accounts_operational
            where company_id=$1 and id=$2`,
           [ctx.companyId, id])).rows[0] as any;
         if (!current) throw new ApiError(404, "nao_encontrado");
@@ -430,7 +430,7 @@ export async function saveFinanceAccount(
           `update public.financial_accounts
            set name=$3, kind=$4, opening_balance=$5, opening_date=$6,
              is_active=$7, is_default=$8, notes=$9
-           where company_id=$1 and id=$2 returning *`,
+           where company_id=$1 and id=$2 returning id, is_default`,
           [ctx.companyId, id, input.name.trim(), input.kind,
             centsToNumeric(openingCents), openingDate,
             isActive, isDefault, input.notes ?? null])).rows[0];
@@ -450,7 +450,7 @@ export async function saveFinanceAccount(
           `insert into public.financial_accounts(
              company_id, name, kind, opening_balance, opening_date,
              is_active, is_default, notes, created_by)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id, is_default`,
           [ctx.companyId, input.name.trim(), input.kind,
             centsToNumeric(openingCents), openingDate,
             isActive, isDefault, input.notes ?? null,
@@ -464,7 +464,7 @@ export async function saveFinanceAccount(
       const withBalance = (await tx.query(
         `select a.*, b.balance, b.total_in, b.total_out,
            b.settlements_count
-         from public.financial_accounts a
+         from public.financial_accounts_operational a
          join public.financial_account_balances b
            on b.company_id = a.company_id and b.account_id = a.id
          where a.company_id=$1 and a.id=$2`,
@@ -555,9 +555,9 @@ export async function listFinanceEntries(
          from public.financial_entries e
          join public.financial_entry_balances b
            on b.company_id = e.company_id and b.entry_id = e.id
-         left join public.customers cu
+         left join public.customers_operational cu
            on cu.company_id = e.company_id and cu.id = e.customer_id
-         left join public.suppliers su
+         left join public.suppliers_operational su
            on su.company_id = e.company_id and su.id = e.supplier_id
          where ${where}`, params)).rows[0]?.total ?? 0);
       const rows = (await tx.query(
@@ -589,7 +589,7 @@ export async function getFinanceEntry(
          from public.financial_settlement_allocations al
          join public.financial_settlements s
            on s.company_id = al.company_id and s.id = al.settlement_id
-         join public.financial_accounts a
+         join public.financial_accounts_operational a
            on a.company_id = s.company_id and a.id = s.account_id
          where al.company_id=$1 and al.entry_id=$2
          order by s.settled_at, s.created_at`,
@@ -913,7 +913,7 @@ export async function createFinanceSettlement(
           replayed: true };
       }
       const account = (await tx.query(
-        `select is_active from public.financial_accounts
+        `select is_active from public.financial_accounts_operational
          where company_id=$1 and id=$2`,
         [ctx.companyId, input.accountId])).rows[0] as any;
       if (!account) throw new ApiError(400, "vinculo_invalido",
@@ -1306,7 +1306,7 @@ export async function createFinanceTransfer(
         return { transfer: shapeTransfer(existing), replayed: true };
       }
       const accounts = (await tx.query(
-        `select id, is_active from public.financial_accounts
+        `select id, is_active from public.financial_accounts_operational
          where company_id=$1 and id = any($2::uuid[])`,
         [ctx.companyId,
           [input.fromAccountId, input.toAccountId]])).rows as any[];
@@ -1391,9 +1391,9 @@ export async function listFinanceTransfers(
         `select t.*, fa.name as from_account_name,
            ta.name as to_account_name
          from public.financial_transfers t
-         join public.financial_accounts fa
+         join public.financial_accounts_operational fa
            on fa.company_id = t.company_id and fa.id = t.from_account_id
-         join public.financial_accounts ta
+         join public.financial_accounts_operational ta
            on ta.company_id = t.company_id and ta.id = t.to_account_id
          where t.company_id=$1
          order by t.transferred_at desc, t.created_at desc
@@ -1429,7 +1429,7 @@ export async function getFinanceOverview(
       const accounts = (await tx.query(
         `select a.*, b.balance, b.total_in, b.total_out,
            b.settlements_count
-         from public.financial_accounts a
+         from public.financial_accounts_operational a
          join public.financial_account_balances b
            on b.company_id = a.company_id and b.account_id = a.id
          where a.company_id=$1
@@ -1560,7 +1560,7 @@ export async function getFinanceCashFlow(
 async function getFinanceOverviewTx(tx: Tx, ctx: Ctx, today: string) {
   const balanceRow = (await tx.query(
     `select coalesce(sum(b.balance),0) as balance
-     from public.financial_accounts a
+     from public.financial_accounts_operational a
      join public.financial_account_balances b
        on b.company_id = a.company_id and b.account_id = a.id
      where a.company_id=$1 and a.is_active`,

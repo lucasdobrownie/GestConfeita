@@ -823,7 +823,7 @@ export async function importStatement(
       requireWrite(role);
       requireFinancial(tx); // financeiro manual/extrato: liberação financeira ou owner/admin
       const account = (await tx.query(
-        `select * from public.financial_accounts
+        `select * from public.financial_accounts_operational
          where company_id=$1 and id=$2`,
         [ctx.companyId, input.accountId])).rows[0] as any;
       if (!account) throw new ApiError(400, "vinculo_invalido",
@@ -844,7 +844,7 @@ export async function importStatement(
       const existing = (await tx.query(
         `select i.*, a.name as account_name
          from public.bank_statement_imports i
-         join public.financial_accounts a
+         join public.financial_accounts_operational a
            on a.company_id = i.company_id and a.id = i.account_id
          where i.company_id=$1 and i.account_id=$2
            and i.file_sha256=$3`,
@@ -938,7 +938,7 @@ export async function listStatementImports(
       const rows = (await tx.query(
         `select i.*, a.name as account_name
          from public.bank_statement_imports i
-         join public.financial_accounts a
+         join public.financial_accounts_operational a
            on a.company_id = i.company_id and a.id = i.account_id
          where ${where} order by i.created_at desc limit 50`,
         params)).rows as any[];
@@ -958,7 +958,7 @@ export async function getReconciliation(
       requireFinancial(tx); // matriz: parcelas/regras/extrato só com liberação
       const accounts = (await tx.query(
         `select a.id, a.name, a.kind, a.is_active, b.balance
-         from public.financial_accounts a
+         from public.financial_accounts_operational a
          join public.financial_account_balances b
            on b.company_id = a.company_id and b.account_id = a.id
          where a.company_id=$1 order by a.is_active desc, a.name`,

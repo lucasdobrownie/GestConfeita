@@ -1462,7 +1462,7 @@ async function lojaResumo(
   const queueCounts = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const rows = (await tx.query(
       `select payment_state, count(*)::int as n
-       from public.storefront_orders where company_id=$1
+       from public.storefront_orders_operational where company_id=$1
        group by payment_state`, [ctx.companyId])).rows as any[];
     return Object.fromEntries(
       rows.map((r) => [r.payment_state, Number(r.n)]));

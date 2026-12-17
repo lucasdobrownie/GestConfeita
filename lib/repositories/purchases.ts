@@ -82,11 +82,11 @@ function mapPurchaseDbError(e: unknown): never {
 // ------------------------------------------------------------- leituras
 const orderSelect = `
   select o.*, sup.name as supplier_name,
-    (select count(*) from public.goods_receipts gr
+    (select count(*) from public.goods_receipts_operational gr
       where gr.company_id = o.company_id
         and gr.purchase_order_id = o.id) as receipts_count
-  from public.purchase_orders o
-  join public.suppliers sup
+  from public.purchase_orders_operational o
+  join public.suppliers_operational sup
     on sup.company_id = o.company_id and sup.id = o.supplier_id`;
 
 const orderItemSelect = `
@@ -95,12 +95,12 @@ const orderItemSelect = `
     i.name as ingredient_name, i.density_g_per_ml,
     p.name as product_name, v.name as variant_name, v.sku as variant_sku,
     si.supplier_sku
-  from public.purchase_order_items oi
+  from public.purchase_order_items_operational oi
   join public.stock_items s
     on s.company_id = oi.company_id and s.id = oi.stock_item_id
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id
@@ -172,7 +172,6 @@ function shapeOrder(r: any, items?: any[]) {
     receiptsCount: Number(r.receipts_count ?? 0),
     originType: r.origin_type ?? null,
     originId: r.origin_id ?? null,
-    idempotencyKey: r.idempotency_key ?? null,
     createdBy: r.created_by,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -260,7 +259,7 @@ export async function getPurchaseOrder(
 // ------------------------------------------------------------- pedido
 async function loadSupplierTx(tx: Tx, ctx: Ctx, supplierId: string) {
   const supplier = (await tx.query(
-    `select * from public.suppliers
+    `select * from public.suppliers_operational
      where company_id = $1 and id = $2 and deleted_at is null`,
     [ctx.companyId, supplierId])).rows[0] as any;
   if (!supplier) throw new ApiError(404, "fornecedor_nao_encontrado",
@@ -279,7 +278,7 @@ async function loadStockItemsTx(
      from public.stock_items s
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join public.product_variants_operational v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -324,7 +323,7 @@ export async function savePurchaseOrder(
         || (data.originType === "producao_lista_compras"
           && data.originId))) {
         const prior = (await tx.query(
-          `select id from public.purchase_orders
+          `select id from public.purchase_orders_operational
            where company_id = $1
              and ((idempotency_key is not null
                     and idempotency_key = $2)
@@ -342,7 +341,7 @@ export async function savePurchaseOrder(
       let existing: any = null;
       if (orderId) {
         existing = (await tx.query(
-          `select * from public.purchase_orders
+          `select * from public.purchase_orders_operational
            where company_id = $1 and id = $2`,
           [ctx.companyId, orderId])).rows[0];
         if (!existing) throw new ApiError(404, "nao_encontrado");
@@ -427,7 +426,7 @@ export async function savePurchaseOrder(
              freight_amount = $6, discount_amount = $7,
              other_costs_amount = $8, subtotal_amount = $9,
              total_amount = $10, notes = $11, updated_by = $12
-           where company_id = $1 and id = $2 returning *`,
+           where company_id = $1 and id = $2 returning id, order_number`,
           [ctx.companyId, orderId, ...header])).rows[0];
         await tx.query(
           `delete from public.purchase_order_items
@@ -442,7 +441,7 @@ export async function savePurchaseOrder(
              total_amount, notes, created_by, updated_by,
              origin_type, origin_id, idempotency_key, payload_hash)
            values ($1,$2,1,coalesce($3::date, current_date),$4,$5,$6,$7,
-                   $8,$9,$10,$11,$12,$12,$13,$14,$15,$16) returning *`,
+                   $8,$9,$10,$11,$12,$12,$13,$14,$15,$16) returning id, order_number`,
           [ctx.companyId, data.supplierId, ...header,
             data.originType ?? null, data.originId ?? null,
             data.idempotencyKey ?? null,
@@ -481,7 +480,7 @@ export async function transitionPurchaseOrder(
     return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       const order = (await tx.query(
-        `select * from public.purchase_orders
+        `select * from public.purchase_orders_operational
          where company_id = $1 and id = $2`,
         [ctx.companyId, orderId])).rows[0] as any;
       if (!order) throw new ApiError(404, "nao_encontrado");
@@ -530,7 +529,7 @@ export async function cancelPurchaseOrder(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
         [`purchase-order:${ctx.companyId}:${orderId}`]);
       const order = (await tx.query(
-        `select * from public.purchase_orders
+        `select * from public.purchase_orders_operational
          where company_id = $1 and id = $2`,
         [ctx.companyId, orderId])).rows[0] as any;
       if (!order) throw new ApiError(404, "nao_encontrado");
@@ -541,14 +540,14 @@ export async function cancelPurchaseOrder(
         throw new ApiError(409, "pedido_recebido",
           "Pedido totalmente recebido não cancela: estorne o recebimento, se for o caso.");
       const posted = (await tx.query(
-        `select count(*) as total from public.goods_receipts
+        `select count(*) as total from public.goods_receipts_operational
          where company_id = $1 and purchase_order_id = $2
            and status = 'postado'`,
         [ctx.companyId, orderId])).rows[0] as any;
       const hasReceipt = Number(posted.total) > 0;
       if (hasReceipt) requireAdmin(role);
       const items = (await tx.query(
-        `select * from public.purchase_order_items
+        `select * from public.purchase_order_items_operational
          where company_id = $1 and purchase_order_id = $2`,
         [ctx.companyId, orderId])).rows as any[];
       let cancelledRemaining = Dec.zero();
@@ -585,26 +584,26 @@ export async function cancelPurchaseOrder(
 const receiptSelect = `
   select gr.*, sup.name as supplier_name,
     o.order_number as purchase_order_number
-  from public.goods_receipts gr
-  join public.suppliers sup
+  from public.goods_receipts_operational gr
+  join public.suppliers_operational sup
     on sup.company_id = gr.company_id and sup.id = gr.supplier_id
-  left join public.purchase_orders o
+  left join public.purchase_orders_operational o
     on o.company_id = gr.company_id and o.id = gr.purchase_order_id`;
 
 const receiptItemSelect = `
   select gri.*, s.item_kind, i.name as ingredient_name,
     p.name as product_name, v.name as variant_name,
     lot.id as stock_lot_id, lot.lot_code as stock_lot_code
-  from public.goods_receipt_items gri
+  from public.goods_receipt_items_operational gri
   join public.stock_items s
     on s.company_id = gri.company_id and s.id = gri.stock_item_id
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id
-  left join public.stock_lots lot
+  left join public.stock_lots_operational lot
     on lot.company_id = gri.company_id
    and lot.goods_receipt_item_id = gri.id`;
 
@@ -670,7 +669,6 @@ function shapeReceipt(r: any, items?: any[]) {
     reversalOperationId: r.reversal_operation_id,
     reversedAt: r.reversed_at,
     reversalReason: r.reversal_reason,
-    idempotencyKey: r.idempotency_key,
     createdBy: r.created_by,
     createdAt: r.created_at,
     subtotalFormatted: fmtBrl(String(r.subtotal_amount)),
@@ -812,7 +810,7 @@ export async function createGoodsReceipt(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
         [`goods-receipt:${ctx.companyId}:${data.idempotencyKey}`]);
       const existing = (await tx.query(
-        `select id, payload_hash from public.goods_receipts
+        `select id, payload_hash from public.goods_receipts_operational
          where company_id = $1 and idempotency_key = $2`,
         [ctx.companyId, data.idempotencyKey])).rows[0] as any;
       if (existing) {
@@ -822,7 +820,7 @@ export async function createGoodsReceipt(
         await integrateGoodsReceiptTx(tx, ctx, existing.id,
           { now: receivedAt });
         const existingRow = (await tx.query(
-          `select status from public.goods_receipts
+          `select status from public.goods_receipts_operational
            where company_id=$1 and id=$2`,
           [ctx.companyId, existing.id])).rows[0] as any;
         if (existingRow?.status === "estornado") {
@@ -844,7 +842,7 @@ export async function createGoodsReceipt(
           `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
           [`purchase-order:${ctx.companyId}:${data.purchaseOrderId}`]);
         order = (await tx.query(
-          `select * from public.purchase_orders
+          `select * from public.purchase_orders_operational
            where company_id = $1 and id = $2`,
           [ctx.companyId, data.purchaseOrderId])).rows[0];
         if (!order) throw new ApiError(404, "pedido_nao_encontrado",
@@ -863,6 +861,22 @@ export async function createGoodsReceipt(
           `${orderItemSelect}
            where oi.company_id = $1 and oi.purchase_order_id = $2`,
           [ctx.companyId, order.id])).rows as any[];
+        // GestConfeita 2.7: preço unitário real das linhas
+        // vem da função definer da 045 (na view operacional
+        // vem mascarado sem liberação financeira); o
+        // recebimento computa com o valor real sem expor o
+        // preço no shape de quem não tem liberação.
+        const priceRows = (await tx.query(
+          `select * from app.purchase_order_item_prices($1, $2)`,
+          [ctx.companyId, order.id])).rows as any[];
+        const priceByItem = new Map(priceRows.map((r) => [
+          r.id ?? r.purchase_order_item_id,
+          r.unit_price ?? r.price,
+        ]));
+        for (const r of rows) {
+          if (priceByItem.has(r.id))
+            r.unit_price = priceByItem.get(r.id);
+        }
         orderItems = new Map(rows.map((r) => [r.id, r]));
       } else {
         if (!data.supplierId || !data.reason?.trim())
@@ -1098,7 +1112,7 @@ export async function createGoodsReceipt(
       let operation: any = null;
       if (acceptedLines.length) {
         const existingLots = new Set(((await tx.query(
-          `select id from public.stock_lots
+          `select id from public.stock_lots_operational
            where company_id = $1 and stock_item_id = any($2::uuid[])`,
           [ctx.companyId,
            [...new Set(acceptedLines.map((l) => l.stockItemId))]],
@@ -1160,7 +1174,7 @@ export async function createGoodsReceipt(
         }
         const items = (await tx.query(
           `select ordered_qty, received_qty, cancelled_qty
-           from public.purchase_order_items
+           from public.purchase_order_items_operational
            where company_id = $1 and purchase_order_id = $2`,
           [ctx.companyId, order.id])).rows as any[];
         const status = purchaseOrderStatusFromQuantities(
@@ -1269,7 +1283,7 @@ export async function reverseGoodsReceipt(
         `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
         [`goods-receipt-reverse:${ctx.companyId}:${receiptId}`]);
       const receipt = (await tx.query(
-        `select * from public.goods_receipts
+        `select * from public.goods_receipts_operational
          where company_id = $1 and id = $2`,
         [ctx.companyId, receiptId])).rows[0] as any;
       if (!receipt) throw new ApiError(404, "nao_encontrado");
@@ -1277,7 +1291,7 @@ export async function reverseGoodsReceipt(
         // Retry idempotente do mesmo estorno devolve o estado atual.
         const reversal = receipt.reversal_operation_id
           ? (await tx.query(
-              `select idempotency_key from public.stock_operations
+              `select idempotency_key from public.stock_operations_operational
                where company_id = $1 and id = $2`,
               [ctx.companyId, receipt.reversal_operation_id],
             )).rows[0] as any
@@ -1305,7 +1319,7 @@ export async function reverseGoodsReceipt(
           });
       }
       const items = (await tx.query(
-        `select * from public.goods_receipt_items
+        `select * from public.goods_receipt_items_operational
          where company_id = $1 and goods_receipt_id = $2`,
         [ctx.companyId, receiptId])).rows as any[];
       if (receipt.purchase_order_id) {
@@ -1323,12 +1337,12 @@ export async function reverseGoodsReceipt(
              String(item.accepted_qty)]);
         }
         const order = (await tx.query(
-          `select * from public.purchase_orders
+          `select * from public.purchase_orders_operational
            where company_id = $1 and id = $2`,
           [ctx.companyId, receipt.purchase_order_id])).rows[0] as any;
         const orderItems = (await tx.query(
           `select ordered_qty, received_qty, cancelled_qty
-           from public.purchase_order_items
+           from public.purchase_order_items_operational
            where company_id = $1 and purchase_order_id = $2`,
           [ctx.companyId, receipt.purchase_order_id])).rows as any[];
         const status = purchaseOrderStatusFromQuantities(
@@ -1358,8 +1372,8 @@ export async function reverseGoodsReceipt(
                   gri.accepted_qty, gr.received_at,
                   si.purchase_qty as package_qty,
                   si.purchase_unit_code as package_unit_code
-           from public.goods_receipt_items gri
-           join public.goods_receipts gr
+           from public.goods_receipt_items_operational gri
+           join public.goods_receipts_operational gr
              on gr.company_id = gri.company_id
             and gr.id = gri.goods_receipt_id
            left join public.supplier_items si

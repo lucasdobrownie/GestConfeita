@@ -34,6 +34,8 @@ import { documentNumberLabel } from "@/lib/domain/sales";
 import type { UnitCode } from "@/lib/domain/units";
 import { ApiError } from "@/lib/validation";
 import { audit, type Ctx } from "@/lib/repositories";
+import { readSource }
+  from "@/lib/repositories/permissions";
 import {
   resolveOrderNotificationsTx, upsertNotificationTx,
 } from "@/lib/repositories/notifications-core";
@@ -172,7 +174,7 @@ export async function ensureRequirementsTx(
     return { requirements: existing, warnings: [], created: false };
   }
   const items = (await tx.query(
-    `select * from public.sales_order_items
+    `select * from ${readSource(ctx, "sales_order_items")}
      where company_id=$1 and sales_order_id=$2 and deleted_at is null
      order by sort_order, created_at`,
     [ctx.companyId, order.id])).rows as any[];
@@ -302,7 +304,7 @@ export async function ensureRequirementsTx(
      from public.stock_items s
      left join public.ingredients i
        on i.company_id=s.company_id and i.id=s.ingredient_id
-     left join public.product_variants v
+     left join ${readSource(ctx, "product_variants")} v
        on v.company_id=s.company_id and v.id=s.product_variant_id
      left join public.products p
        on p.company_id=v.company_id and p.id=v.product_id

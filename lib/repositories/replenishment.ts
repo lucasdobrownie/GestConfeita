@@ -81,7 +81,7 @@ async function plannedConsumptionTx(
       const variant = (await tx.query(
         `select v.id, v.yield_qty, p.product_type,
                 s.id as stock_item_id
-         from public.product_variants v
+         from public.product_variants_operational v
          join public.products p
            on p.company_id = v.company_id and p.id = v.product_id
          left join public.stock_items s
@@ -149,8 +149,8 @@ async function onOrderTx(
     `select oi.stock_item_id, oi.ordered_qty, oi.received_qty,
             oi.cancelled_qty, oi.purchase_unit_code,
             s.base_unit_code, i.density_g_per_ml
-     from public.purchase_order_items oi
-     join public.purchase_orders o
+     from public.purchase_order_items_operational oi
+     join public.purchase_orders_operational o
        on o.company_id = oi.company_id and o.id = oi.purchase_order_id
      join public.stock_items s
        on s.company_id = oi.company_id and s.id = oi.stock_item_id
@@ -196,7 +196,7 @@ async function getReplenishmentRaw(
         `select si.*, sup.name as supplier_name,
                 sup.is_active as supplier_active
          from public.supplier_items si
-         join public.suppliers sup
+         join public.suppliers_operational sup
            on sup.company_id = si.company_id and sup.id = si.supplier_id
           and sup.deleted_at is null
          where si.company_id = $1 and si.is_preferred
@@ -434,7 +434,7 @@ export async function createReplenishmentDrafts(
       const existing = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
         const row = (await tx.query(
           `select id, order_number, status, total_amount
-           from public.purchase_orders
+           from public.purchase_orders_operational
            where company_id = $1 and supplier_id = $2
              and (idempotency_key = $3 or notes = $4)
            order by created_at limit 1`,

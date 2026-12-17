@@ -41,7 +41,8 @@ import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
 import {
-  capsOf, requireAttachments, requireFinancialAttachments,
+  capsOf, rereadRowTx, requireAttachments,
+  requireFinancialAttachments,
 } from "@/lib/repositories/permissions";
 import {
   detailTx, expireQuotesTx, insertEventTx, mapSalesDbError,
@@ -125,8 +126,8 @@ export async function registerSalesPayment(
       });
       const existing = (await tx.query(
         `select p.*, t.kind as reversal_of_kind
-         from public.sales_order_payments p
-         left join public.sales_order_payments t
+         from public.sales_order_payments_operational p
+         left join public.sales_order_payments_operational t
            on t.company_id = p.company_id and t.id = p.reversal_of_id
          where p.company_id=$1 and p.sales_order_id=$2
            and p.idempotency_key=$3`,
@@ -219,7 +220,7 @@ export async function registerSalesPayment(
       }
       if (input.kind === "estorno") {
         const target = (await tx.query(
-          `select * from public.sales_order_payments
+          `select * from public.sales_order_payments_operational
            where company_id=$1 and id=$2 and sales_order_id=$3`,
           [ctx.companyId, input.reversalOfId, orderId])).rows[0] as any;
         if (!target || target.kind === "estorno") {
@@ -228,7 +229,7 @@ export async function registerSalesPayment(
         }
         const already = Number((await tx.query(
           `select coalesce(sum(amount),0) as total
-           from public.sales_order_payments
+           from public.sales_order_payments_operational
            where company_id=$1 and kind='estorno' and reversal_of_id=$2`,
           [ctx.companyId, target.id])).rows[0]?.total ?? 0);
         if (amountCents + toCents(String(already))
@@ -278,7 +279,7 @@ export async function registerSalesPayment(
            credit_reason, idempotency_key, payload_hash, created_by)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
            $16,$17,$18)
-         returning *`,
+         returning id`,
         [ctx.companyId, orderId, input.kind,
           centsToNumeric(amountCents),
           feeCents === null ? null : centsToNumeric(feeCents),
@@ -316,18 +317,21 @@ export async function registerSalesPayment(
         documentKind: order.document_kind, status: nextStatus,
         totalCents, depositRequiredCents: depositCents, totals: after,
       });
-      const updated = (await tx.query(
+      const updatedId = (await tx.query(
         `update public.sales_orders
          set status=$3, payment_status=$4, version=version+1,
              updated_by=$5
          where company_id=$1 and id=$2 and version=$6
-         returning *`,
+         returning id`,
         [ctx.companyId, orderId, nextStatus, summary.paymentStatus,
           ctx.userId, order.version])).rows[0] as any;
-      if (!updated) {
+      if (!updatedId) {
         throw new ApiError(409, "versao_desatualizada",
           "O documento mudou desde a leitura. Tente de novo.");
       }
+      // 2.7: relê pela view operacional mascarada.
+      const updated = await rereadRowTx(
+        tx, ctx, "sales_orders", orderId);
       await insertEventTx(tx, ctx, orderId, EVENT_BY_KIND[input.kind],
         order.status, nextStatus, {
           reason: input.reversalReason?.trim()
@@ -433,8 +437,8 @@ export async function registerSalesPayment(
 
       const withTarget = (await tx.query(
         `select p.*, t.kind as reversal_of_kind
-         from public.sales_order_payments p
-         left join public.sales_order_payments t
+         from public.sales_order_payments_operational p
+         left join public.sales_order_payments_operational t
            on t.company_id = p.company_id and t.id = p.reversal_of_id
          where p.company_id=$1 and p.id=$2`,
         [ctx.companyId, payment.id])).rows[0] as any;
@@ -457,8 +461,8 @@ export async function listSalesPayments(
     await requireOrderTx(tx, ctx, orderId);
     const rows = (await tx.query(
       `select p.*, t.kind as reversal_of_kind
-       from public.sales_order_payments p
-       left join public.sales_order_payments t
+       from public.sales_order_payments_operational p
+       left join public.sales_order_payments_operational t
          on t.company_id = p.company_id and t.id = p.reversal_of_id
        where p.company_id=$1 and p.sales_order_id=$2
        order by p.paid_at, p.created_at, p.id`,
@@ -497,7 +501,7 @@ export async function addSalesAttachment(
       let ownerId = "";
       if (owner.itemId) {
         const item = (await tx.query(
-          `select i.id, i.sales_order_id from public.sales_order_items i
+          `select i.id, i.sales_order_id from public.sales_order_items_operational i
            where i.company_id=$1 and i.id=$2 and i.deleted_at is null
              and ($3::uuid is null or i.sales_order_id=$3)`,
           [ctx.companyId, owner.itemId, owner.orderId ?? null],
@@ -512,7 +516,7 @@ export async function addSalesAttachment(
         ownerId = item.id;
       } else if (owner.paymentId) {
         const payment = (await tx.query(
-          `select id, sales_order_id from public.sales_order_payments
+          `select id, sales_order_id from public.sales_order_payments_operational
            where company_id=$1 and id=$2
              and ($3::uuid is null or sales_order_id=$3)`,
           [ctx.companyId, owner.paymentId, owner.orderId ?? null],
@@ -532,7 +536,7 @@ export async function addSalesAttachment(
         ownerId = order.id;
       } else if (owner.customerId) {
         const customer = (await tx.query(
-          `select id, anonymized_at from public.customers
+          `select id, anonymized_at from public.customers_operational
            where company_id=$1 and id=$2 and deleted_at is null`,
           [ctx.companyId, owner.customerId])).rows[0] as any;
         if (!customer) {
@@ -618,7 +622,7 @@ export async function deleteSalesAttachment(
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const row = (await tx.query(
-        `select * from public.sales_attachments
+        `select * from public.sales_attachments_operational
          where company_id=$1 and id=$2`,
         [ctx.companyId, attachmentId])).rows[0] as any;
       const isAdmin = ["owner", "admin"].includes(role);
@@ -652,21 +656,21 @@ export async function deleteSalesAttachment(
       let orderId: string | null = row.sales_order_id ?? null;
       if (!orderId && row.sales_order_item_id) {
         orderId = ((await tx.query(
-          `select sales_order_id from public.sales_order_items
+          `select sales_order_id from public.sales_order_items_operational
            where company_id=$1 and id=$2`,
           [ctx.companyId, row.sales_order_item_id])).rows[0] as any)
           ?.sales_order_id ?? null;
       }
       if (!orderId && row.payment_id) {
         orderId = ((await tx.query(
-          `select sales_order_id from public.sales_order_payments
+          `select sales_order_id from public.sales_order_payments_operational
            where company_id=$1 and id=$2`,
           [ctx.companyId, row.payment_id])).rows[0] as any)
           ?.sales_order_id ?? null;
       }
       if (orderId) {
         const order = (await tx.query(
-          `select status from public.sales_orders
+          `select status from public.sales_orders_operational
            where company_id=$1 and id=$2 and deleted_at is null`,
           [ctx.companyId, orderId])).rows[0] as any;
         if (order) {
@@ -695,7 +699,7 @@ export async function getSalesAttachmentFile(
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     const row = (await tx.query(
-      `select * from public.sales_attachments
+      `select * from public.sales_attachments_operational
        where company_id=$1 and id=$2 and deleted_at is null`,
       [ctx.companyId, attachmentId])).rows[0] as any;
     if (!row) {
@@ -717,9 +721,18 @@ export async function getSalesAttachmentFile(
     } else {
       requireAttachments(tx);
     }
+    // GestConfeita 2.7: caminho real do anexo só pela
+    // função definer da 045 (view mascara storage_path).
+    const pathRow = (await tx.query(
+      `select app.sales_attachment_storage_path($1, $2)
+         as storage_path`,
+      [ctx.companyId, attachmentId])).rows[0] as any;
+    if (!pathRow?.storage_path)
+      throw new ApiError(404, "anexo_nao_encontrado",
+        "Anexo não encontrado nesta empresa.");
     return {
       attachment: shapeAttachment(row),
-      bytes: readAttachmentFile(row.storage_path),
+      bytes: readAttachmentFile(pathRow.storage_path),
       mimeType: row.mime_type as string,
       originalName: row.original_name as string,
     };
@@ -732,7 +745,7 @@ export async function listCustomerAttachments(
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     const role = await roleOf(tx, ctx);
     const rows = (await tx.query(
-      `select * from public.sales_attachments
+      `select * from public.sales_attachments_operational
        where company_id=$1 and customer_id=$2 and deleted_at is null
        order by created_at desc, id desc`,
       [ctx.companyId, customerId])).rows as any[];
@@ -751,7 +764,7 @@ async function resolveWhatsappPhoneTx(
   tx: Tx, ctx: Ctx, customerId: string, order: any | null,
 ): Promise<string> {
   const contacts = (await tx.query(
-    `select * from public.customer_contacts
+    `select * from public.customer_contacts_operational
      where company_id=$1 and customer_id=$2 and kind='whatsapp'
        and deleted_at is null
      order by is_primary desc, created_at`,
@@ -802,7 +815,7 @@ async function prepareMessageTx(
     };
   }
   const customer = (await tx.query(
-    `select * from public.customers
+    `select * from public.customers_operational
      where company_id=$1 and id=$2 and deleted_at is null`,
     [ctx.companyId, target.customerId])).rows[0] as any;
   if (!customer) {

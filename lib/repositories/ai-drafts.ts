@@ -261,7 +261,7 @@ async function customerRow(
     (await tx.query(
       `select id, name, status, marketing_consent_at,
               anonymized_at
-       from public.customers
+       from public.customers_operational
        where company_id=$1 and id=$2 and deleted_at is null`,
       [ctx.companyId, customerId])).rows[0] as any);
   if (!row) {
@@ -296,7 +296,7 @@ async function productFacts(
     const variants = (await tx.query(
       `select v.name, v.size_label, v.net_weight_g, v.yield_qty,
               f.name as flavor_name
-       from public.product_variants v
+       from public.product_variants_operational v
        left join public.flavors f
          on f.company_id=v.company_id and f.id=v.flavor_id
        where v.company_id=$1 and v.product_id=$2
@@ -305,7 +305,7 @@ async function productFacts(
       [ctx.companyId, productId])).rows as any[];
     const link = (await tx.query(
       `select l.recipe_id from public.product_variant_recipes l
-       join public.product_variants v
+       join public.product_variants_operational v
          on v.company_id=l.company_id
         and v.id=l.product_variant_id
        where l.company_id=$1 and v.product_id=$2
@@ -322,7 +322,7 @@ async function productFacts(
         [ctx.companyId, link.recipe_id])).rows[0] as any;
       fichaNome = recipe?.name ?? null;
       const version = (await tx.query(
-        `select id, version_number from public.recipe_versions
+        `select id, version_number from public.recipe_versions_operational
          where company_id=$1 and recipe_id=$2
            and status='publicada'
          order by version_number desc limit 1`,
@@ -381,7 +381,7 @@ async function storeFacts(
       `select display_name, description, is_enabled,
               accepts_pickup, accepts_delivery,
               min_lead_time_hours
-       from public.storefront_settings where company_id=$1`,
+       from public.storefront_settings_operational where company_id=$1`,
       [ctx.companyId])).rows[0] as any);
   if (!row?.display_name) {
     throw new ApiError(409, "loja_sem_configuracao",
@@ -413,8 +413,8 @@ async function reviewRow(
   const row = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
       `select r.*, o.order_number, o.order_year
-       from public.storefront_reviews r
-       join public.sales_orders o
+       from public.storefront_reviews_operational r
+       join public.sales_orders_operational o
          on o.company_id=r.company_id and o.id=r.sales_order_id
        where r.company_id=$1 and r.id=$2`,
       [ctx.companyId, reviewId])).rows[0] as any);
@@ -455,7 +455,7 @@ async function buildCustomerText(
   if (input.encomendaId && !clienteId) {
     const order = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
       (await tx.query(
-        `select customer_id from public.sales_orders
+        `select customer_id from public.sales_orders_operational
          where company_id=$1 and id=$2 and deleted_at is null`,
         [ctx.companyId, input.encomendaId])).rows[0] as any);
     if (!order) {
@@ -480,7 +480,7 @@ async function buildCustomerText(
   }
   const contacts = await db.asUser(ctx.identity ?? ctx.userId, async (tx) =>
     (await tx.query(
-      `select can_message from public.customer_contacts
+      `select can_message from public.customer_contacts_operational
        where company_id=$1 and customer_id=$2
          and kind='whatsapp' and deleted_at is null`,
       [ctx.companyId, clienteId])).rows as any[]);

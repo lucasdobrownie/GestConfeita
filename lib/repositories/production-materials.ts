@@ -57,7 +57,9 @@ import {
 import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
-import { markInternal } from "@/lib/repositories/permissions";
+import {
+  lockBaseRowTx, markInternal,
+} from "@/lib/repositories/permissions";
 import {
   companyTimezoneTx, insertProductionOrderEventTx,
   mapProductionDbError,
@@ -150,7 +152,7 @@ export async function explodeOrderRecipeTx(
        from public.stock_items s
        left join public.ingredients i
          on i.company_id = s.company_id and i.id = s.ingredient_id
-       left join public.product_variants v
+       left join public.product_variants_operational v
          on v.company_id = s.company_id
         and v.id = s.product_variant_id
        left join public.products p
@@ -261,8 +263,8 @@ async function onOrderLinesTx(
             o.id as purchase_order_id, o.status,
             o.expected_delivery_date, s.base_unit_code,
             i.density_g_per_ml
-     from public.purchase_order_items oi
-     join public.purchase_orders o
+     from public.purchase_order_items_operational oi
+     join public.purchase_orders_operational o
        on o.company_id = oi.company_id and o.id = oi.purchase_order_id
      join public.stock_items s
        on s.company_id = oi.company_id and s.id = oi.stock_item_id
@@ -330,7 +332,7 @@ async function allocationsTx(tx: Tx, ctx: Ctx, orderId: string) {
      from public.production_order_allocations a
      join public.production_demands d
        on d.company_id = a.company_id and d.id = a.demand_id
-     left join public.sales_orders o
+     left join public.sales_orders_operational o
        on o.company_id = a.company_id and o.id = a.sales_order_id
      where a.company_id = $1 and a.production_order_id = $2
      order by a.created_at`, [ctx.companyId, orderId])).rows as any[];
@@ -358,11 +360,11 @@ async function consumptionNetTx(
        on s.company_id = c.company_id and s.id = c.stock_item_id
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join public.product_variants_operational v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
-     join public.stock_operations op
+     join public.stock_operations_operational op
        on op.company_id = c.company_id and op.id = c.stock_operation_id
      left join public.profiles pr on pr.id = c.created_by
      where c.company_id = $1 and c.production_order_id = $2
@@ -678,12 +680,12 @@ async function outputsTx(tx: Tx, ctx: Ctx, orderId: string) {
     `select o.*, s.base_unit_code as stock_base_unit_code,
             i.name as ingredient_name, p.name as product_name,
             v.name as variant_name, pr.display_name as actor_name
-     from public.production_outputs o
+     from public.production_outputs_operational o
      left join public.stock_items s
        on s.company_id = o.company_id and s.id = o.stock_item_id
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join public.product_variants_operational v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -939,7 +941,7 @@ export async function completeProductionReservation(
         .map((a) => a.sales_order_id).filter(Boolean))];
       for (const salesOrderId of salesOrderIds) {
         const salesOrder = (await tx.query(
-          `select * from public.sales_orders
+          `select * from public.sales_orders_operational
            where company_id = $1 and id = $2`,
           [ctx.companyId, salesOrderId])).rows[0] as any;
         if (salesOrder
@@ -1021,7 +1023,7 @@ async function variantStockItemTx(
     `select s.*, p.name as product_name, v.name as variant_name,
             null as ingredient_name
      from public.stock_items s
-     join public.product_variants v
+     join public.product_variants_operational v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -1039,7 +1041,7 @@ async function surplusStatusTx(tx: Tx, ctx: Ctx, order: any) {
   }
   const rows = (await tx.query(
     `select status, sum(qty_good) as qty
-     from public.production_outputs
+     from public.production_outputs_operational
      where company_id = $1 and production_order_id = $2
        and is_surplus and destination = 'estoque'
        and status <> 'estornada'
@@ -1128,7 +1130,7 @@ export async function consumeProductionConclusionTx(
     .map((u) => u.allocation.sales_order_id).filter(Boolean))];
   for (const salesOrderId of salesOrderIds) {
     const salesOrder = (await tx.query(
-      `select * from public.sales_orders
+      `select * from public.sales_orders_operational
        where company_id = $1 and id = $2`,
       [ctx.companyId, salesOrderId])).rows[0] as any;
     if (salesOrder
@@ -1150,7 +1152,7 @@ export async function consumeProductionConclusionTx(
     if (allowPartialReserve) {
       for (const salesOrderId of salesOrderIds) {
         const salesOrder = (await tx.query(
-          `select * from public.sales_orders
+          `select * from public.sales_orders_operational
            where company_id = $1 and id = $2`,
           [ctx.companyId, salesOrderId])).rows[0] as any;
         if (salesOrder) {
@@ -1557,18 +1559,19 @@ export async function consumeProductionConclusionTx(
   // indiretos/impostos/taxas/lucro da precificação.
   let directCost = Dec.zero();
   if (order.recipe_version_id && dec(order.qty_planned).isPositive()) {
+    // GestConfeita 2.7: custo direto por lote (embalagem +
+    // gás + energia + mão de obra) vem da função definer da
+    // 045 — na view operacional esses custos vêm mascarados
+    // para member sem liberação financeira, mas a conclusão
+    // da produção precisa do valor real para custear a saída
+    // sem expor o custo no shape.
     const version = (await tx.query(
-      `select packaging_cost, gas_cost, energy_cost,
-              labor_minutes, labor_rate
-       from public.recipe_versions
-       where company_id = $1 and id = $2`,
+      `select app.production_batch_direct_cost($1, $2)
+         as direct_cost`,
       [ctx.companyId, order.recipe_version_id])).rows[0] as any;
-    if (version) {
-      const perBatch = dec(version.packaging_cost)
-        .add(String(version.gas_cost))
-        .add(String(version.energy_cost))
-        .add(dec(version.labor_minutes).div(60)
-          .mul(String(version.labor_rate)));
+    if (version && version.direct_cost !== null
+        && version.direct_cost !== undefined) {
+      const perBatch = dec(version.direct_cost);
       const batchesAccounted = dec(order.planned_recipe_batches ?? 0)
         .mul(accounted).div(String(order.qty_planned));
       directCost = perBatch.mul(batchesAccounted);
@@ -1814,7 +1817,7 @@ export async function reverseProductionConsumption(
         .map((g) => g.sales_order_id).filter(Boolean))];
       for (const salesOrderId of salesOrderIds) {
         const salesOrder = (await tx.query(
-          `select status from public.sales_orders
+          `select status from public.sales_orders_operational
            where company_id = $1 and id = $2`,
           [ctx.companyId, salesOrderId])).rows[0] as any;
         if (salesOrder && ["pronto", "entregue", "cancelado"]
@@ -1959,7 +1962,7 @@ export async function postProductionOutputToStock(
       requireWrite(role);
       const order = await orderRowTx(tx, ctx, orderId);
       const output = (await tx.query(
-        `select * from public.production_outputs
+        `select * from public.production_outputs_operational
          where company_id = $1 and production_order_id = $2
            and id = $3`, [ctx.companyId, orderId, outputId]))
         .rows[0] as any;
@@ -2052,7 +2055,7 @@ export async function reverseProductionOutput(
       requireAdmin(role);
       const order = await orderRowTx(tx, ctx, orderId);
       const output = (await tx.query(
-        `select * from public.production_outputs
+        `select * from public.production_outputs_operational
          where company_id = $1 and production_order_id = $2
            and id = $3`, [ctx.companyId, orderId, outputId]))
         .rows[0] as any;
@@ -2361,7 +2364,7 @@ async function preferredSupplierTx(
     `select distinct on (si.stock_item_id)
             si.*, sup.name as supplier_name
      from public.supplier_items si
-     join public.suppliers sup
+     join public.suppliers_operational sup
        on sup.company_id = si.company_id and sup.id = si.supplier_id
      where si.company_id = $1 and si.stock_item_id = any($2::uuid[])
        and si.deleted_at is null and sup.is_active
@@ -2429,12 +2432,12 @@ function shapeShoppingList(row: any, items: any[]) {
 
 async function shoppingListDetailTx(tx: Tx, ctx: Ctx, listId: string) {
   const row = (await tx.query(
-    `select * from public.production_shopping_lists
+    `select * from public.production_shopping_lists_operational
      where company_id = $1 and id = $2`,
     [ctx.companyId, listId])).rows[0] as any;
   if (!row) throw new ApiError(404, "nao_encontrado");
   const items = (await tx.query(
-    `select * from public.production_shopping_list_items
+    `select * from public.production_shopping_list_items_operational
      where company_id = $1 and shopping_list_id = $2
      order by supplier_name_snapshot nulls last, item_name_snapshot`,
     [ctx.companyId, listId])).rows as any[];
@@ -2464,7 +2467,7 @@ export async function createProductionShoppingList(
       const role = await roleOf(tx, ctx);
       requireWrite(role);
       const prior = (await tx.query(
-        `select * from public.production_shopping_lists
+        `select * from public.production_shopping_lists_operational
          where company_id = $1 and idempotency_key = $2`,
         [ctx.companyId, input.idempotencyKey])).rows[0] as any;
       if (prior) {
@@ -2484,7 +2487,7 @@ export async function createProductionShoppingList(
         `insert into public.production_shopping_lists(
            company_id, period_from, period_to, scope, notes,
            idempotency_key, payload_hash, created_by, updated_by)
-         values ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$8) returning *`,
+         values ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$8) returning id`,
         [ctx.companyId, input.periodFrom ?? null,
           input.periodTo ?? null,
           JSON.stringify({
@@ -2587,8 +2590,8 @@ export async function listProductionShoppingLists(
                 coalesce(sum(i.estimated_amount), 0) as estimated_total,
                 count(i.id) filter (where i.qty_shortage > 0)::int
                   as shortage_items
-         from public.production_shopping_lists l
-         left join public.production_shopping_list_items i
+         from public.production_shopping_lists_operational l
+         left join public.production_shopping_list_items_operational i
            on i.company_id = l.company_id
           and i.shopping_list_id = l.id
          where l.company_id = $1
@@ -2599,7 +2602,7 @@ export async function listProductionShoppingLists(
           query.pageSize, offset])).rows as any[];
       const total = (await tx.query(
         `select count(*)::int as total
-         from public.production_shopping_lists
+         from public.production_shopping_lists_operational
          where company_id = $1 and ($2::text is null or status = $2)`,
         [ctx.companyId, query.status ?? null])).rows[0] as any;
       return {
@@ -2649,9 +2652,12 @@ export async function actionProductionShoppingList(
     const prepared = await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
+      // 2.7: trava por id na base e relê pela view.
+      await lockBaseRowTx(
+        tx, ctx, "production_shopping_lists", listId);
       const list = (await tx.query(
-        `select * from public.production_shopping_lists
-         where company_id = $1 and id = $2 for update`,
+        `select * from public.production_shopping_lists_operational
+         where company_id = $1 and id = $2`,
         [ctx.companyId, listId])).rows[0] as any;
       if (!list) throw new ApiError(404, "nao_encontrado");
       if (input.expectedVersion
@@ -2701,15 +2707,32 @@ export async function actionProductionShoppingList(
           "Lista descartada não pode ser convertida.");
       }
       const items = (await tx.query(
-        `select * from public.production_shopping_list_items
-         where company_id = $1 and shopping_list_id = $2
-           and qty_shortage > 0 and supplier_id is not null
-           and purchase_qty is not null and purchase_qty > 0
-           and ($3::uuid[] is null or supplier_id = any($3::uuid[]))
-         order by supplier_name_snapshot, item_name_snapshot`,
+        `select i.*,
+           coalesce(i.unit_price,
+             si.purchase_price / nullif(si.purchase_qty, 0))
+             as effective_unit_price
+         from public.production_shopping_list_items_operational i
+         left join public.supplier_items si
+           on si.company_id = i.company_id
+          and si.id = i.supplier_item_id
+         where i.company_id = $1 and i.shopping_list_id = $2
+           and i.qty_shortage > 0 and i.supplier_id is not null
+           and i.purchase_qty is not null and i.purchase_qty > 0
+           and ($3::uuid[] is null
+             or i.supplier_id = any($3::uuid[]))
+         order by i.supplier_name_snapshot,
+           i.item_name_snapshot`,
         [ctx.companyId, listId,
           input.supplierIds?.length ? input.supplierIds : null]))
         .rows as any[];
+      // 2.7: unit_price mascarado na view (sem liberação
+      // financeira) não pode virar rascunho a preço zero; o
+      // preço vigente do item do fornecedor é a fonte.
+      for (const item of items) {
+        if (item.unit_price === null
+            || item.unit_price === undefined)
+          item.unit_price = item.effective_unit_price;
+      }
       if (items.length === 0 && list.status !== "convertida") {
         throw new ApiError(400, "lista_sem_itens_compraveis",
           "Nenhum item com falta e fornecedor preferido para "

@@ -151,7 +151,7 @@ const INCIDENT_SELECT = `
     on o.company_id=i.company_id and o.id=i.production_order_id
   left join public.production_orders g
     on g.company_id=i.company_id and g.id=i.generated_order_id
-  left join public.sales_orders so
+  left join public.sales_orders_operational so
     on so.company_id=i.company_id and so.id=i.sales_order_id
   left join public.profiles p on p.id=i.created_by`;
 
@@ -185,7 +185,7 @@ async function allocationsTx(tx: Tx, ctx: Ctx, orderId: string) {
      from public.production_order_allocations a
      join public.production_demands d
        on d.company_id=a.company_id and d.id=a.demand_id
-     left join public.sales_orders so
+     left join public.sales_orders_operational so
        on so.company_id=a.company_id and so.id=a.sales_order_id
      where a.company_id=$1 and a.production_order_id=$2
      order by a.created_at`, [ctx.companyId, orderId])).rows as any[];
@@ -212,7 +212,7 @@ async function salesEventTx(
 ) {
   if (!salesOrderId) return;
   const order = (await tx.query(
-    `select status from public.sales_orders
+    `select status from public.sales_orders_operational
      where company_id=$1 and id=$2`, [ctx.companyId, salesOrderId]))
     .rows[0] as any;
   if (!order) return;
@@ -798,7 +798,7 @@ export async function createProductionIncident(
              from public.stock_items s
              left join public.ingredients i
                on i.company_id=s.company_id and i.id=s.ingredient_id
-             left join public.product_variants v
+             left join public.product_variants_operational v
                on v.company_id=s.company_id
                and v.id=s.product_variant_id
              left join public.products p
@@ -1263,7 +1263,7 @@ export async function dispositionProductionOrderTx(
     const costRow = (await tx.query(
       `select coalesce(sum(abs(l.total_cost)),0) as cost
        from public.production_material_consumptions c
-       join public.stock_movement_lines l
+       join public.stock_movement_lines_operational l
          on l.company_id=c.company_id
          and l.operation_id=c.stock_operation_id
        where c.company_id=$1 and c.production_order_id=$2
@@ -1408,7 +1408,7 @@ export async function dispositionProductionOrderTx(
     const target = (await tx.query(
       `select d.*, so.status as sales_order_status
        from public.production_demands d
-       left join public.sales_orders so
+       left join public.sales_orders_operational so
          on so.company_id=d.company_id and so.id=d.sales_order_id
        where d.company_id=$1 and d.id=$2`,
       [ctx.companyId, input.targetDemandId])).rows[0] as any;
@@ -1901,7 +1901,7 @@ export async function getProductionReports(
            coalesce(sum(qty_good),0) as qty_good,
            coalesce(sum(qty_lost),0) as qty_lost,
            count(*)::int as total
-         from public.production_outputs
+         from public.production_outputs_operational
          where company_id=$1 and status <> 'estornada'
            and (created_at at time zone $2)::date
              between $3::date and $4::date

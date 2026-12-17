@@ -30,6 +30,8 @@ import {
 import type { UnitCode } from "@/lib/domain/units";
 import { ApiError } from "@/lib/validation";
 import { requireWrite, roleOf, type Ctx } from "@/lib/repositories";
+import { readSource }
+  from "@/lib/repositories/permissions";
 import { loadVersionNode } from "@/lib/repositories/recipes";
 import {
   fmtQty, mapStockDbError, operationDetailTx, postStockOperationTx,
@@ -119,7 +121,7 @@ async function loadItemsTx(
      from public.stock_items s
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join ${readSource(ctx, "product_variants")} v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -258,7 +260,7 @@ async function reservationDetailTx(
        on lot.company_id = rl.company_id and lot.id = rl.lot_id
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join ${readSource(ctx, "product_variants")} v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -271,7 +273,6 @@ async function reservationDetailTx(
     sourceType: row.source_type,
     sourceId: row.source_id,
     sourceKind: row.source_kind,
-    idempotencyKey: row.idempotency_key,
     expiresAt: row.expires_at,
     createdBy: row.created_by,
     createdAt: row.created_at,
@@ -592,7 +593,7 @@ export async function deductStockTx(
       // reserva já totalmente consumida (ex.: baixa parcial da
       // produção, Fase 6 etapa 3) não baixa de novo.
       const existingOp = (await tx.query(
-        `select * from public.stock_operations
+        `select * from public.stock_operations_operational
          where company_id = $1 and idempotency_key = $2`,
         [ctx.companyId, input.idempotencyKey])).rows[0] as any;
       if (!existingOp) {
@@ -653,7 +654,7 @@ export async function deductStockTx(
   // Retry idempotente antes da conferência de saldo: a primeira
   // baixa já reduziu o disponível e não pode virar "falta".
   const existingOp = (await tx.query(
-    `select * from public.stock_operations
+    `select * from public.stock_operations_operational
      where company_id = $1 and idempotency_key = $2`,
     [ctx.companyId, input.idempotencyKey])).rows[0] as any;
   if (existingOp) {
@@ -664,7 +665,7 @@ export async function deductStockTx(
         "Esta chave de idempotência já foi usada com outro conteúdo.");
     }
     const opLines = (await tx.query(
-      `select * from public.stock_movement_lines
+      `select * from public.stock_movement_lines_operational
        where company_id = $1 and operation_id = $2
        order by line_number, created_at`,
       [ctx.companyId, existingOp.id])).rows as any[];
@@ -833,7 +834,7 @@ export async function consumeReservationPartialTx(
   await advisoryLock(tx,
     `stock-reservation-id:${ctx.companyId}:${input.reservationId}`);
   const existingOp = (await tx.query(
-    `select * from public.stock_operations
+    `select * from public.stock_operations_operational
      where company_id = $1 and idempotency_key = $2`,
     [ctx.companyId, input.idempotencyKey])).rows[0] as any;
   if (existingOp) {
@@ -844,7 +845,7 @@ export async function consumeReservationPartialTx(
         "Esta chave de idempotência já foi usada com outro conteúdo.");
     }
     const opLines = (await tx.query(
-      `select * from public.stock_movement_lines
+      `select * from public.stock_movement_lines_operational
        where company_id = $1 and operation_id = $2
        order by line_number, created_at`,
       [ctx.companyId, existingOp.id])).rows as any[];

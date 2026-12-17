@@ -147,7 +147,7 @@ const itemAggSelect = `
     select l.*, coalesce(b.qty_on_hand, 0) as lot_qty,
       coalesce(b.qty_reserved, 0) as lot_reserved_balance,
       coalesce(r.reserved, 0) as lot_reserved
-    from public.stock_lots l
+    from public.stock_lots_operational l
     left join public.stock_lot_balances b
       on b.company_id = l.company_id and b.lot_id = l.id
     left join (
@@ -191,7 +191,7 @@ const itemAggSelect = `
     select stock_item_id, sum(total_value) as total_value,
            max(average_unit_cost) as average_unit_cost,
            max(last_movement_at) as last_movement_at
-    from public.stock_item_balances group by stock_item_id
+    from public.stock_item_balances_operational group by stock_item_id
   )
   select s.*, i.name as ingredient_name, i.density_g_per_ml,
     i.category_id as ingredient_category_id,
@@ -213,7 +213,7 @@ const itemAggSelect = `
   from public.stock_items s
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id
@@ -231,7 +231,7 @@ const itemAggSelect = `
     where si.company_id = s.company_id and si.stock_item_id = s.id
       and si.is_preferred and si.deleted_at is null limit 1
   ) pref on true
-  left join public.suppliers sup
+  left join public.suppliers_operational sup
     on sup.company_id = s.company_id and sup.id = pref.supplier_id`;
 
 function itemName(r: any): string {
@@ -364,12 +364,12 @@ const lotSelect = `
     loc.name as location_name, sup.name as supplier_name,
     i.name as ingredient_name, p.name as product_name,
     v.name as variant_name, s.item_kind, s.base_unit_code
-  from public.stock_lots l
+  from public.stock_lots_operational l
   join public.stock_items s
     on s.company_id = l.company_id and s.id = l.stock_item_id
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id
@@ -387,7 +387,7 @@ const lotSelect = `
   ) r on r.company_id = l.company_id and r.lot_id = l.id
   left join public.stock_locations loc
     on loc.company_id = l.company_id and loc.id = l.location_id
-  left join public.suppliers sup
+  left join public.suppliers_operational sup
     on sup.company_id = l.company_id and sup.id = l.supplier_id`;
 
 function toLotState(r: any): LotState {
@@ -472,16 +472,16 @@ const movementSelect = `
     o.reversal_of_id, o.source_type, o.source_id, o.created_by,
     lot.lot_code, i.name as ingredient_name, p.name as product_name,
     v.name as variant_name, s.item_kind, s.base_unit_code
-  from public.stock_movement_lines l
-  join public.stock_operations o
+  from public.stock_movement_lines_operational l
+  join public.stock_operations_operational o
     on o.company_id = l.company_id and o.id = l.operation_id
   join public.stock_items s
     on s.company_id = l.company_id and s.id = l.stock_item_id
-  join public.stock_lots lot
+  join public.stock_lots_operational lot
     on lot.company_id = l.company_id and lot.id = l.lot_id
   left join public.ingredients i
     on i.company_id = s.company_id and i.id = s.ingredient_id
-  left join public.product_variants v
+  left join public.product_variants_operational v
     on v.company_id = s.company_id and v.id = s.product_variant_id
   left join public.products p
     on p.company_id = v.company_id and p.id = v.product_id`;
@@ -548,7 +548,7 @@ export async function listStockMovements(
 
 export async function operationDetailTx(tx: Tx, ctx: Ctx, operationId: string) {
   const op = (await tx.query(
-    `select * from public.stock_operations
+    `select * from public.stock_operations_operational
      where company_id = $1 and id = $2`,
     [ctx.companyId, operationId])).rows[0] as any;
   if (!op) return null;
@@ -557,14 +557,13 @@ export async function operationDetailTx(tx: Tx, ctx: Ctx, operationId: string) {
      order by l.line_number, l.created_at, l.id`,
     [ctx.companyId, operationId])).rows as any[];
   const reversedBy = (await tx.query(
-    `select id from public.stock_operations
+    `select id from public.stock_operations_operational
      where company_id = $1 and reversal_of_id = $2`,
     [ctx.companyId, operationId])).rows[0] as any;
   return {
     id: op.id,
     operationKind: op.operation_kind,
     status: op.status,
-    idempotencyKey: op.idempotency_key,
     sourceType: op.source_type,
     sourceId: op.source_id,
     sourceKind: op.source_kind,
@@ -675,7 +674,7 @@ export async function updateStockPolicy(
       if (current.track_stock && !merged.trackStock) {
         const balance = (await tx.query(
           `select coalesce(sum(qty_on_hand), 0) as qty
-           from public.stock_item_balances
+           from public.stock_item_balances_operational
            where company_id = $1 and stock_item_id = $2`,
           [ctx.companyId, itemId])).rows[0] as any;
         if (!dec(balance.qty).isZero())
@@ -734,7 +733,7 @@ export async function listStockAlerts(db: Database, ctx: Ctx) {
        from public.stock_items s
        left join public.ingredients i
          on i.company_id = s.company_id and i.id = s.ingredient_id
-       left join public.product_variants v
+       left join public.product_variants_operational v
          on v.company_id = s.company_id and v.id = s.product_variant_id
        left join public.products p
          on p.company_id = v.company_id and p.id = v.product_id
@@ -775,11 +774,11 @@ export async function verifyStockBalances(db: Database, ctx: Ctx) {
       `select b.stock_item_id, b.location_id, b.qty_on_hand, b.total_value,
               coalesce(a.qty, 0) as ledger_qty,
               coalesce(a.total, 0) as ledger_total
-       from public.stock_item_balances b
+       from public.stock_item_balances_operational b
        left join (
          select stock_item_id, location_id, sum(qty_delta) as qty,
                 sum(total_cost) as total
-         from public.stock_movement_lines where company_id = $1
+         from public.stock_movement_lines_operational where company_id = $1
          group by stock_item_id, location_id
        ) a on a.stock_item_id = b.stock_item_id
           and a.location_id = b.location_id
@@ -789,11 +788,11 @@ export async function verifyStockBalances(db: Database, ctx: Ctx) {
        from (
          select stock_item_id, location_id, sum(qty_delta) as qty,
                 sum(total_cost) as total
-         from public.stock_movement_lines where company_id = $1
+         from public.stock_movement_lines_operational where company_id = $1
          group by stock_item_id, location_id
        ) a
        where not exists (
-         select 1 from public.stock_item_balances b
+         select 1 from public.stock_item_balances_operational b
          where b.company_id = $1 and b.stock_item_id = a.stock_item_id
            and b.location_id = a.location_id)`,
       [ctx.companyId])).rows as any[];
@@ -802,7 +801,7 @@ export async function verifyStockBalances(db: Database, ctx: Ctx) {
        from public.stock_lot_balances b
        left join (
          select lot_id, sum(qty_delta) as qty
-         from public.stock_movement_lines where company_id = $1
+         from public.stock_movement_lines_operational where company_id = $1
          group by lot_id
        ) a on a.lot_id = b.lot_id
        where b.company_id = $1`,
@@ -878,7 +877,7 @@ async function existingOperation(
   source?: { type?: string | null; id?: string | null; kind?: string | null },
 ) {
   const byKey = (await tx.query(
-    `select id, payload_hash from public.stock_operations
+    `select id, payload_hash from public.stock_operations_operational
      where company_id = $1 and idempotency_key = $2`,
     [ctx.companyId, idempotencyKey])).rows[0] as any;
   if (byKey) {
@@ -889,7 +888,7 @@ async function existingOperation(
   }
   if (source?.type && source?.id) {
     const bySource = (await tx.query(
-      `select id, payload_hash from public.stock_operations
+      `select id, payload_hash from public.stock_operations_operational
        where company_id = $1 and source_type = $2 and source_id = $3
          and source_kind = $4`,
       [ctx.companyId, source.type, source.id, source.kind ?? null],
@@ -930,7 +929,7 @@ async function loadPostingContext(
      from public.stock_items s
      left join public.ingredients i
        on i.company_id = s.company_id and i.id = s.ingredient_id
-     left join public.product_variants v
+     left join public.product_variants_operational v
        on v.company_id = s.company_id and v.id = s.product_variant_id
      left join public.products p
        on p.company_id = v.company_id and p.id = v.product_id
@@ -951,7 +950,7 @@ async function loadPostingContext(
       "Item de estoque não encontrado nesta empresa.");
   }
   const balanceRows = (await tx.query(
-    `select * from public.stock_item_balances
+    `select * from public.stock_item_balances_operational
      where company_id = $1 and stock_item_id = any($2::uuid[])
        and location_id = $3`,
     [ctx.companyId, itemIds, location.id])).rows as any[];
@@ -970,7 +969,7 @@ async function loadPostingContext(
     `select l.*, coalesce(b.qty_on_hand, 0) as qty_on_hand,
             coalesce(b.qty_reserved, 0) as qty_reserved_balance,
             coalesce(r.reserved, 0) as qty_reserved
-     from public.stock_lots l
+     from public.stock_lots_operational l
      left join public.stock_lot_balances b
        on b.company_id = l.company_id and b.lot_id = l.id
      left join (
@@ -1531,7 +1530,7 @@ export async function reverseStockOperationTx(
         return { ...existing, deduplicated: true };
       }
       const original = (await tx.query(
-        `select * from public.stock_operations
+        `select * from public.stock_operations_operational
          where company_id = $1 and id = $2`,
         [ctx.companyId, operationId])).rows[0] as any;
       if (!original) throw new ApiError(404, "nao_encontrado");
@@ -1542,7 +1541,7 @@ export async function reverseStockOperationTx(
         throw new ApiError(409, "estorno_invalido",
           "Operação já estornada.");
       const originalLines = (await tx.query(
-        `select * from public.stock_movement_lines
+        `select * from public.stock_movement_lines_operational
          where company_id = $1 and operation_id = $2
          order by stock_item_id, created_at, id`,
         [ctx.companyId, operationId])).rows as any[];

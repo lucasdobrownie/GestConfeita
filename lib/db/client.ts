@@ -91,7 +91,9 @@ export interface PgDbConfig {
  * qualquer transação (A16). Atualizar a cada migration nova
  * que a aplicação passar a depender.
  */
-export const EXPECTED_MIGRATION_HEAD = 44;
+// 2.7: views operacionais mascaradas (045) + loja mínima
+// complementar (046); o código lê pelas views/definer.
+export const EXPECTED_MIGRATION_HEAD = 46;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {
