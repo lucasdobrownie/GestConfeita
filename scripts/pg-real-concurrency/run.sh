@@ -10,12 +10,14 @@
 #     production/producao é recusado sempre.
 #   * Nunca apaga banco (sem DROP DATABASE) e nunca imprime a
 #     DATABASE_URL (pode conter senha).
-#   * Contexto de ator é setado DENTRO da transação e ANTES de
-#     assumir o papel, igual ao servidor:
-#       membro: app.actor_kind='membro', app.user_id=<uuid>,
-#               app.company_id=''  -> set local role authenticated
-#       loja:   app.actor_kind='loja', app.company_id=<uuid>,
-#               app.user_id=''      -> set local role storefront_server
+#   * Contexto de ator é afirmado DENTRO da transação e ANTES
+#     de assumir o papel, igual ao servidor (claims, 043; os
+#     GUCs app.* são zerados e ignorados):
+#       membro: request.jwt.claims={sub,role:authenticated,
+#               aud:authenticated,exp} -> set local role authenticated
+#       loja:   request.jwt.claims={role:storefront_server,
+#               actor_kind:loja,company_id,exp}
+#               -> set local role storefront_server
 #     Cada sessão confere o próprio contexto no banco
 #     (CONTEXTO_OK) antes de operar.
 #   * O código de saída de TODA sessão é verificado. Falha
@@ -486,21 +488,25 @@ esperado '$expected_b_error'; ver stderr B acima"
   fi
 }
 
-# Contextos reutilizados (texto SQL; GUCs antes do papel).
+# Contextos reutilizados (texto SQL; claims antes do papel).
 member_context() {
   local user_id="$1"
   cat <<SQL
 begin;
-select set_config('app.actor_kind', 'membro', true);
-select set_config('app.user_id', '$user_id', true);
+select set_config('request.jwt.claims',
+  jsonb_build_object('sub', '$user_id',
+    'role', 'authenticated', 'aud', 'authenticated',
+    'iat', extract(epoch from now())::bigint,
+    'exp', extract(epoch from now())::bigint + 3600)::text,
+  true);
+select set_config('app.user_id', '', true);
+select set_config('app.actor_kind', '', true);
 select set_config('app.company_id', '', true);
 set local role authenticated;
 set local lock_timeout = '15s';
 set local statement_timeout = '30s';
 select case when current_setting('role', true) = 'authenticated'
-  and current_setting('app.actor_kind', true) = 'membro'
   and app.current_user_id() = '$user_id'::uuid
-  and coalesce(current_setting('app.company_id', true), '') = ''
   then 'CONTEXTO_OK' else 'CONTEXTO_INVALIDO' end;
 SQL
 }
@@ -508,16 +514,19 @@ SQL
 storefront_context() {
   cat <<SQL
 begin;
-select set_config('app.actor_kind', 'loja', true);
-select set_config('app.company_id', '$COMPANY_ID', true);
+select set_config('request.jwt.claims',
+  jsonb_build_object('role', 'storefront_server',
+    'actor_kind', 'loja', 'company_id', '$COMPANY_ID',
+    'iat', extract(epoch from now())::bigint,
+    'exp', extract(epoch from now())::bigint + 900)::text,
+  true);
 select set_config('app.user_id', '', true);
+select set_config('app.actor_kind', '', true);
+select set_config('app.company_id', '', true);
 set local role storefront_server;
 set local lock_timeout = '15s';
 set local statement_timeout = '30s';
 select case when current_setting('role', true) = 'storefront_server'
-  and current_setting('app.actor_kind', true) = 'loja'
-  and current_setting('app.company_id', true) = '$COMPANY_ID'
-  and coalesce(current_setting('app.user_id', true), '') = ''
   and app.is_storefront_for('$COMPANY_ID'::uuid)
   and app.current_user_id() is null
   then 'CONTEXTO_OK' else 'CONTEXTO_INVALIDO' end;

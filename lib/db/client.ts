@@ -94,7 +94,7 @@ export interface PgDbConfig {
  * qualquer transação (A16). Atualizar a cada migration nova
  * que a aplicação passar a depender.
  */
-export const EXPECTED_MIGRATION_HEAD = 42;
+export const EXPECTED_MIGRATION_HEAD = 43;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {
@@ -171,10 +171,10 @@ export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConf
 }
 
 const GATES_PENDING =
-  "adaptador PostgreSQL real (2.3) e papel mínimo versionado " +
-  "(2.4) existem, mas preview/production continuam recusando " +
-  "até os gates das subetapas seguintes (2.5 identidade por " +
-  "claims, 2.6 Auth). Sem fallback para PGlite.";
+  "adaptador PostgreSQL real (2.3), papel mínimo versionado " +
+  "(2.4) e identidade por claims (2.5) existem, mas " +
+  "preview/production continuam recusando até o gate da " +
+  "subetapa seguinte (2.6 Auth real). Sem fallback para PGlite.";
 
 /**
  * Trava de ambiente: chamada no construtor do PGlite, em toda
@@ -251,9 +251,67 @@ function normalizeParams(params?: unknown[]): unknown[] | undefined {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Identidade verificada (2.5): tipo selado que só o servidor
+ * produz — na 2.6, a partir da sessão validada (getUser());
+ * até lá, identidade sintética de development/test atrás da
+ * trava. O banco deriva o usuário das claims afirmadas por
+ * transação a partir deste objeto (migration 043); papel e
+ * empresa nunca vêm daqui, vêm de company_members.
+ */
+const identitySeal = Symbol("gestconfeita.verifiedIdentity");
+export interface VerifiedIdentity {
+  readonly [identitySeal]: true;
+  readonly userId: string;
+  readonly email?: string;
+}
+export function sealVerifiedIdentity(
+  userId: string, opts?: { email?: string },
+): VerifiedIdentity {
+  if (!UUID_RE.test(userId ?? "")) {
+    throw new Error("sealVerifiedIdentity exige userId resolvido no servidor");
+  }
+  return { [identitySeal]: true, userId, email: opts?.email };
+}
+function isVerifiedIdentity(v: unknown): v is VerifiedIdentity {
+  return typeof v === "object" && v !== null
+    && (v as VerifiedIdentity)[identitySeal] === true;
+}
+
+/**
+ * Escopo da loja (2.5): tipo selado produzido SOMENTE pelo
+ * resolvedor de slug no servidor (ou por job interno já
+ * escopado a uma empresa conhecida). asStorefrontServer não
+ * aceita UUID cru de parâmetro de rota/payload.
+ */
+const scopeSeal = Symbol("gestconfeita.storefrontScope");
+export interface StorefrontScope {
+  readonly [scopeSeal]: true;
+  readonly companyId: string;
+  readonly slug: string | null;
+}
+export function sealStorefrontScope(
+  companyId: string, slug: string | null,
+): StorefrontScope {
+  if (!UUID_RE.test(companyId ?? "")) {
+    throw new Error("sealStorefrontScope exige companyId resolvido pelo slug");
+  }
+  return { [scopeSeal]: true, companyId, slug };
+}
+function assertStorefrontScope(v: unknown): StorefrontScope {
+  if (typeof v !== "object" || v === null
+      || (v as StorefrontScope)[scopeSeal] !== true
+      || !UUID_RE.test((v as StorefrontScope).companyId ?? "")) {
+    throw new Error(
+      "asStorefrontServer exige escopo selado do resolvedor de slug; " +
+      "UUID cru não é credencial");
+  }
+  return v as StorefrontScope;
+}
+
 export interface Db {
-  asUser<T>(userId: string | null, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
-  queryAs<T = Record<string, unknown>>(userId: string, sql: string, params?: unknown[]): Promise<QueryResult<T>>;
+  asUser<T>(identity: VerifiedIdentity | string | null, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
+  queryAs<T = Record<string, unknown>>(identity: VerifiedIdentity | string, sql: string, params?: unknown[]): Promise<QueryResult<T>>;
   asAnon<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
   /**
    * Transação do login mínimo do servidor (app_server, migration
@@ -263,7 +321,7 @@ export interface Db {
    */
   asServer<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
   queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
-  asStorefrontServer<T>(companyId: string, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
+  asStorefrontServer<T>(scope: StorefrontScope, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T>;
   waitReady(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -277,28 +335,70 @@ export interface Db {
 /** Tipo histórico dos repositórios = interface única. */
 export type Database = Db;
 
+/**
+ * Contexto do ator afirmado pelo servidor por transação (2.5,
+ * migration 043): claims transaction-local no formato do
+ * provedor + SET LOCAL ROLE coerente. Os GUCs app.* da Etapa 1
+ * são zerados e não são mais lidos por helper nenhum — forjá-
+ * los não concede identidade, empresa nem ator. A prova da
+ * identidade é a validação no servidor (2.6: sessão Auth) +
+ * cliente nunca executando SQL; claims em GUC, sozinhas, não
+ * são prova criptográfica (resíduo SQLi declarado no plano).
+ */
 type ActorContext = {
-  userId: string; actorKind: string; companyId: string; role: string;
+  role: "authenticated" | "anon" | "app_server" | "storefront_server";
+  claims: Record<string, unknown>;
 };
 
-async function setActorContext(tx: Tx, ctx: ActorContext) {
-  await tx.query(`select set_config('app.user_id', $1, true)`, [ctx.userId]);
-  await tx.query(`select set_config('app.actor_kind', $1, true)`, [ctx.actorKind]);
-  await tx.query(`select set_config('app.company_id', $1, true)`, [ctx.companyId]);
-  await tx.query(`set local role ${ctx.role}`);
-}
-
-function assertUserId(userId: string | null): string {
+function memberContext(
+  identity: VerifiedIdentity | string | null,
+): ActorContext {
+  const userId = isVerifiedIdentity(identity)
+    ? identity.userId : identity;
   if (!userId || !UUID_RE.test(userId)) {
     throw new Error("asUser exige usuário interno resolvido no servidor; a loja usa asStorefrontServer");
   }
-  return userId;
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    role: "authenticated",
+    claims: {
+      sub: userId, role: "authenticated", aud: "authenticated",
+      iat: now, exp: now + 3600, aal: "aal1",
+      ...(isVerifiedIdentity(identity) && identity.email
+        ? { email: identity.email } : {}),
+    },
+  };
 }
-function assertCompanyId(companyId: string): string {
-  if (!UUID_RE.test(companyId ?? "")) {
-    throw new Error("asStorefrontServer exige companyId resolvido pelo slug");
-  }
-  return companyId;
+function storefrontContext(scope: StorefrontScope): ActorContext {
+  const { companyId } = assertStorefrontScope(scope);
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    role: "storefront_server",
+    claims: {
+      role: "storefront_server", actor_kind: "loja",
+      company_id: companyId, iat: now, exp: now + 900,
+    },
+  };
+}
+function anonContext(): ActorContext {
+  const now = Math.floor(Date.now() / 1000);
+  return { role: "anon",
+    claims: { role: "anon", aud: "anon", iat: now, exp: now + 900 } };
+}
+function serverContext(): ActorContext {
+  const now = Math.floor(Date.now() / 1000);
+  return { role: "app_server",
+    claims: { role: "app_server", iat: now, exp: now + 900 } };
+}
+
+async function setActorContext(tx: Tx, ctx: ActorContext) {
+  await tx.query(
+    `select set_config('request.jwt.claims', $1, true),
+            set_config('app.user_id', '', true),
+            set_config('app.actor_kind', '', true),
+            set_config('app.company_id', '', true)`,
+    [JSON.stringify(ctx.claims)]);
+  await tx.query(`set local role ${ctx.role}`);
 }
 
 /** Adaptador PGlite — development/test explícitos, boot com migrations+seed. */
@@ -349,33 +449,23 @@ export class PgliteDatabase implements Db {
       return matrix ? applyMatrix(wrapped, result) : result;
     });
   }
-  async asUser<T>(userId: string | null, fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.transact(
-      { userId: assertUserId(userId), actorKind: "membro", companyId: "", role: "authenticated" },
-      fn, true,
-    );
+  async asUser<T>(identity: VerifiedIdentity | string | null, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.transact(memberContext(identity), fn, true);
   }
-  async queryAs<T = Record<string, unknown>>(userId: string, sql: string, params?: unknown[]): Promise<QueryResult<T>> {
-    return this.asUser(userId, (tx) => tx.query<T>(sql, params));
+  async queryAs<T = Record<string, unknown>>(identity: VerifiedIdentity | string, sql: string, params?: unknown[]): Promise<QueryResult<T>> {
+    return this.asUser(identity, (tx) => tx.query<T>(sql, params));
   }
   async asAnon<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.transact(
-      { userId: "", actorKind: "", companyId: "", role: "anon" }, fn, false,
-    );
+    return this.transact(anonContext(), fn, false);
   }
   async queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
     return this.asAnon((tx) => tx.query<T>(sql, params));
   }
   async asServer<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.transact(
-      { userId: "", actorKind: "", companyId: "", role: "app_server" }, fn, false,
-    );
+    return this.transact(serverContext(), fn, false);
   }
-  async asStorefrontServer<T>(companyId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.transact(
-      { userId: "", actorKind: "loja", companyId: assertCompanyId(companyId), role: "storefront_server" },
-      fn, false,
-    );
+  async asStorefrontServer<T>(scope: StorefrontScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.transact(storefrontContext(scope), fn, false);
   }
   async adminExec(sql: string) { await this.ready; return this.pg.exec(sql); }
   async adminQuery<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
@@ -566,19 +656,14 @@ export class PgDatabase implements Db {
       throw err;
     }
   }
-  async asUser<T>(userId: string | null, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
-    return this.transact(
-      { userId: assertUserId(userId), actorKind: "membro", companyId: "", role: "authenticated" },
-      fn, true, opts,
-    );
+  async asUser<T>(identity: VerifiedIdentity | string | null, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    return this.transact(memberContext(identity), fn, true, opts);
   }
-  async queryAs<T = Record<string, unknown>>(userId: string, sql: string, params?: unknown[]): Promise<QueryResult<T>> {
-    return this.asUser(userId, (tx) => tx.query<T>(sql, params));
+  async queryAs<T = Record<string, unknown>>(identity: VerifiedIdentity | string, sql: string, params?: unknown[]): Promise<QueryResult<T>> {
+    return this.asUser(identity, (tx) => tx.query<T>(sql, params));
   }
   async asAnon<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
-    return this.transact(
-      { userId: "", actorKind: "", companyId: "", role: "anon" }, fn, false, opts,
-    );
+    return this.transact(anonContext(), fn, false, opts);
   }
   async queryAsAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
     return this.asAnon((tx) => tx.query<T>(sql, params));
@@ -587,15 +672,10 @@ export class PgDatabase implements Db {
     // No adaptador real o login já é app_server; SET LOCAL ROLE
     // app_server mantém o mesmo contexto dos dois adaptadores e
     // garante que a transação não herda papel de ator anterior.
-    return this.transact(
-      { userId: "", actorKind: "", companyId: "", role: "app_server" }, fn, false, opts,
-    );
+    return this.transact(serverContext(), fn, false, opts);
   }
-  async asStorefrontServer<T>(companyId: string, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
-    return this.transact(
-      { userId: "", actorKind: "loja", companyId: assertCompanyId(companyId), role: "storefront_server" },
-      fn, false, opts,
-    );
+  async asStorefrontServer<T>(scope: StorefrontScope, fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    return this.transact(storefrontContext(scope), fn, false, opts);
   }
   async adminExec(_sql: string): Promise<never> {
     throw new GestconfeitaDbError(

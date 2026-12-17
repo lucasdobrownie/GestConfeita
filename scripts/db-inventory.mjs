@@ -13,7 +13,7 @@
 //   (MIGRATION_DATABASE_URL ou DATABASE_URL; nunca imprime a URL)
 // Uso pelo migrador: scripts/migrate.mjs importa collect/evaluate.
 //
-// A trava cobre invariantes que as migrations 001–042 afirmam
+// A trava cobre invariantes que as migrations 001–043 afirmam
 // fechar, incluindo os fechamentos da 2.4 (migration 042):
 // resíduo destrutivo do auto-expose (F1), defaults abertos de
 // qualquer criador (F2), grant direto a service_role/
@@ -263,6 +263,27 @@ export async function collectInventory(client) {
      where n.nspname = 'gestconfeita' and c.relname = 'schema_migrations'`,
   );
 
+  // Identidade por claims (043): helpers de contexto não leem
+  // mais os GUCs forjáveis app.*; bootstrap só authenticated.
+  const identityHelpers = await q(
+    `select p.proname fn, p.prosrc src
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'app'
+        and p.proname in ('current_user_id','is_storefront_server',
+                          'current_storefront_company',
+                          'is_internal_bootstrap')`,
+  );
+  const bootstrapExecute = await q(
+    `select p.proname fn, r.rolname grantee
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       cross join pg_roles r
+      where n.nspname = 'app'
+        and p.proname in ('create_company','ensure_profile')
+        and r.rolname in ('anon','storefront_server',
+                          'app_server','app_job')
+        and has_function_privilege(r.rolname, p.oid, 'EXECUTE')`,
+  );
+
   return {
     settings,
     roles,
@@ -278,6 +299,8 @@ export async function collectInventory(client) {
     historyGrants,
     objectOwners,
     functionOwners,
+    identityHelpers,
+    bootstrapExecute,
     maintainChecked: maintain,
   };
 }
@@ -500,6 +523,25 @@ export function evaluateGate(inv) {
       "histórico gestconfeita.schema_migrations concedido a: " +
         [...new Set(historyOpen.map((g) => g.grantee))].join(", "),
     );
+  }
+
+  for (const h of inv.identityHelpers ?? []) {
+    if (/app\.(user_id|company_id|actor_kind)/.test(h.src)) {
+      failures.push(
+        `helper de identidade app.${h.fn} ainda lê GUC forjável ` +
+          "app.* (043: identidade só de claims)");
+    }
+  }
+  const cuid = (inv.identityHelpers ?? [])
+    .find((h) => h.fn === "current_user_id");
+  if (cuid && !/jwt_claims|request\.jwt\.claims/.test(cuid.src)) {
+    failures.push(
+      "app.current_user_id não deriva de claims (043)");
+  }
+  for (const b of inv.bootstrapExecute ?? []) {
+    failures.push(
+      `bootstrap app.${b.fn} executável por ${b.grantee} ` +
+        "(043: só authenticated com claims válidas)");
   }
 
   return { failures, warnings };

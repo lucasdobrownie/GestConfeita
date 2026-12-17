@@ -78,7 +78,7 @@ import {
   reserveStockTx, stockAvailabilityTx,
 } from "@/lib/repositories/stock-contract";
 import {
-  assertStorefrontRateLimit, resolveStorefrontCompanyId,
+  assertStorefrontRateLimit, resolveStorefrontScope,
 } from "@/lib/repositories/storefront-abuse";
 import { z } from "zod";
 
@@ -1212,22 +1212,22 @@ export async function createStorefrontQuote(
 ) {
   const input = parseOrThrow(storefrontQuoteSchema, rawInput);
   const now = nowOf(opts);
-  const companyId = await resolveStorefrontCompanyId(db, slug);
+  const scope = await resolveStorefrontScope(db, slug);
   const whatsappForLimit = (() => {
     try { return normalizedWhatsappOf(input.whatsapp); }
     catch { return null; }
   })();
-  await assertStorefrontRateLimit(db, companyId, "cotacao",
+  await assertStorefrontRateLimit(db, scope, "cotacao",
     { now, ip: opts?.ip ?? null,
       normalizedWhatsapp: whatsappForLimit });
   if (input.couponCode)
-    await assertStorefrontRateLimit(db, companyId, "cupom",
+    await assertStorefrontRateLimit(db, scope, "cupom",
       { now, ip: opts?.ip ?? null,
         normalizedWhatsapp: whatsappForLimit });
-  if (!companyId)
+  if (!scope)
     throw new ApiError(404, "loja_nao_encontrada",
       "Loja não encontrada.");
-  return db.asStorefrontServer(companyId, async (tx) => {
+  return db.asStorefrontServer(scope, async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const whatsapp = normalizedWhatsappOf(input.whatsapp);
     const cart = {
@@ -1279,11 +1279,11 @@ export async function listStorefrontWindows(
     items = parseOrThrow(
       z.array(storefrontCartItemSchema).max(50), parsed);
   }
-  const companyId = await resolveStorefrontCompanyId(db, slug);
-  if (!companyId)
+  const scope = await resolveStorefrontScope(db, slug);
+  if (!scope)
     throw new ApiError(404, "loja_nao_encontrada",
       "Loja não encontrada.");
-  return db.asStorefrontServer(companyId, async (tx) => {
+  return db.asStorefrontServer(scope, async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const { lines } = items.length
       ? await priceCartTx(tx, store, items)
@@ -1432,8 +1432,8 @@ export async function checkoutStorefrontOrder(
   const input = parseOrThrow(storefrontCheckoutSchema, rawInput);
   const now = nowOf(opts);
   const whatsapp = normalizedWhatsappOf(input.customer.whatsapp)!;
-  const companyId = await resolveStorefrontCompanyId(db, slug);
-  await assertStorefrontRateLimit(db, companyId, "checkout",
+  const scope = await resolveStorefrontScope(db, slug);
+  await assertStorefrontRateLimit(db, scope, "checkout",
     { now, ip: opts?.ip ?? null, normalizedWhatsapp: whatsapp });
   if (honeypotTriggered(input.website))
     throw new ApiError(400, "dados_invalidos",
@@ -1443,11 +1443,11 @@ export async function checkoutStorefrontOrder(
     | { kind: "order"; result: any }
     | { kind: "reconfirm"; code: string; message: string;
         quote: any };
-  if (!companyId)
+  if (!scope)
     throw new ApiError(404, "loja_nao_encontrada",
       "Loja não encontrada.");
   const outcome: Outcome = await db.asStorefrontServer(
-    companyId, async (tx): Promise<Outcome> => {
+    scope, async (tx): Promise<Outcome> => {
     const store = await resolveStoreTx(tx, slug);
     const payloadHash = checkoutPayloadHash(store, input, whatsapp);
     const trackingToken = trackingTokenFor(
@@ -1986,14 +1986,14 @@ export async function getStorefrontTracking(
   if (!/^[A-Za-z0-9_-]{16,200}$/.test(token))
     throw new ApiError(404, "acompanhamento_nao_encontrado",
       "Acompanhamento não encontrado.");
-  const companyId = await resolveStorefrontCompanyId(db, slug);
-  await assertStorefrontRateLimit(db, companyId,
+  const scope = await resolveStorefrontScope(db, slug);
+  await assertStorefrontRateLimit(db, scope,
     "acompanhamento", { now, ip: opts?.ip ?? null,
       contactHash: sha256(`gestconfeita-loja-token:${token}`) });
-  if (!companyId)
+  if (!scope)
     throw new ApiError(404, "loja_nao_encontrada",
       "Loja não encontrada.");
-  return db.asStorefrontServer(companyId, async (tx) => {
+  return db.asStorefrontServer(scope, async (tx) => {
     const store = await resolveStoreTx(tx, slug);
     const row = (await tx.query(
       `select so.*, o.status, o.order_number, o.order_year,

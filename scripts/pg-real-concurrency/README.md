@@ -104,14 +104,15 @@ recusa sai com código 2 e sem executar nada no banco):
 
 ### Contexto de ator em cada sessão
 
-Os GUCs são setados **dentro da transação e antes de assumir o
-papel**, igual ao servidor, e cada sessão confere o próprio
+As claims são afirmadas **dentro da transação e antes de assumir
+o papel**, igual ao servidor (migration 043; os GUCs `app.*`
+são zerados e ignorados), e cada sessão confere o próprio
 contexto no banco (`CONTEXTO_OK`) antes de operar:
 
-| Ator | GUCs (antes do papel) | Papel assumido |
+| Ator | Claims (antes do papel) | Papel assumido |
 |---|---|---|
-| Membro | `app.actor_kind='membro'`, `app.user_id=<uuid>`, `app.company_id=''` | `authenticated` |
-| Loja | `app.actor_kind='loja'`, `app.company_id=<uuid>`, `app.user_id=''` (vazio) | `storefront_server` |
+| Membro | `request.jwt.claims={sub, role:authenticated, aud:authenticated, exp}` | `authenticated` |
+| Loja | `request.jwt.claims={role:storefront_server, actor_kind:loja, company_id, exp}` | `storefront_server` |
 
 Cenários 1, 3 e 4 usam contexto de membro; o cenário 2 usa
 contexto de loja nas duas sessões.

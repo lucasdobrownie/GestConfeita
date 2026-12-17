@@ -20,7 +20,10 @@
  * na camada comercial vira job agendado do provedor.
  */
 import { createHash } from "node:crypto";
-import type { Database, Tx } from "@/lib/db/client";
+import {
+  sealStorefrontScope,
+  type Database, type StorefrontScope, type Tx,
+} from "@/lib/db/client";
 import {
   RATE_LIMIT_MESSAGE, STOREFRONT_RATE_LIMITS, rateWindowStart,
   type StorefrontRateAction, type StorefrontRateScope,
@@ -140,8 +143,11 @@ export async function cleanupStorefrontAbuse(
   db: Database, opts: { now?: Date; companyId: string },
 ) {
   const now = opts.now ?? new Date();
-  return db.asStorefrontServer(opts.companyId, (tx) =>
-    cleanupStorefrontAbuseTx(tx, now, opts.companyId));
+  // Job interno já escopado à empresa conhecida da fila interna
+  // (nunca companyId de payload): sela o escopo aqui, sem slug.
+  return db.asStorefrontServer(
+    sealStorefrontScope(opts.companyId, null), (tx) =>
+      cleanupStorefrontAbuseTx(tx, now, opts.companyId));
 }
 
 /**
@@ -152,9 +158,9 @@ export async function cleanupStorefrontAbuse(
  * responde o 404 genérico de sempre; sem empresa não há onde
  * contar nem contexto para abrir a transação escopada).
  */
-export async function resolveStorefrontCompanyId(
+export async function resolveStorefrontScope(
   db: Database, slug: string,
-): Promise<string | null> {
+): Promise<StorefrontScope | null> {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)
       || slug.length < 3 || slug.length > 63)
     return null;
@@ -164,7 +170,9 @@ export async function resolveStorefrontCompanyId(
     const row = (await tx.query(
       `select app.storefront_company_id_for_slug($1) as company_id`,
       [slug])).rows[0] as any;
-    return row?.company_id ?? null;
+    // Único ponto que sela escopo a partir de slug (2.5).
+    return row?.company_id
+      ? sealStorefrontScope(row.company_id, slug) : null;
   });
 }
 
@@ -173,10 +181,10 @@ export async function resolveStorefrontCompanyId(
  * falhar depois). Sem empresa resolvida, não conta nada.
  */
 export async function assertStorefrontRateLimit(
-  db: Database, companyId: string | null,
+  db: Database, scope: StorefrontScope | null,
   action: StorefrontRateAction, opts: RateLimitOpts = {},
 ): Promise<void> {
-  if (!companyId) return;
-  await db.asStorefrontServer(companyId, (tx) =>
-    assertStorefrontRateLimitTx(tx, companyId, action, opts));
+  if (!scope) return;
+  await db.asStorefrontServer(scope, (tx) =>
+    assertStorefrontRateLimitTx(tx, scope.companyId, action, opts));
 }

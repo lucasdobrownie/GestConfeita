@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Database } from "../lib/db/client";
+import { Database, sealStorefrontScope } from "../lib/db/client";
 import {
   askAssistant, consumeAiQuota, createAiDraft, deleteAiConversation,
   discardAiDraft, getAiConversation, getAiSettings, getAiUsage,
@@ -400,7 +400,7 @@ test("histórico privado: colega, viewer e outra empresa não leem (repo e SQL d
       /row-level security|foreign key/);
     // Papel da loja e visitante: nenhum grant nas tabelas de IA.
     await assert.rejects(
-      db.asStorefrontServer(A, (tx) => tx.query(
+      db.asStorefrontServer(sealStorefrontScope(A, null), (tx) => tx.query(
         `select * from public.ai_settings`)),
       /permission denied/);
     await assert.rejects(

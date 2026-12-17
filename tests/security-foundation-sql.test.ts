@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Database } from "../lib/db/client";
+import { Database, sealStorefrontScope } from "../lib/db/client";
 import { audit } from "../lib/repositories";
 
 // Etapa 1 (frente SQL): governança, auditoria, companies,
@@ -206,7 +206,7 @@ test("audit_logs: sem escrita direta; log_audit valida ator/empresa",
     await db.asUser(memberA, (tx) => audit(tx,
       { userId: memberA, companyId: A },
       "update", "categories", A, {}));
-    await db.asStorefrontServer(A, (tx) => audit(tx,
+    await db.asStorefrontServer(sealStorefrontScope(A, null), (tx) => audit(tx,
       { userId: null, companyId: A, actorKind: "loja" },
       "storefront_checkout", "sales_orders", A, {}));
     const loja = (await admin(
@@ -215,7 +215,7 @@ test("audit_logs: sem escrita direta; log_audit valida ator/empresa",
         where company_id=$1 and action='storefront_checkout'`, [A]))[0];
     assert.equal(loja.actor_user_id, null);
     assert.equal(loja.kind, "loja");
-    await assert.rejects(db.asStorefrontServer(A, (tx) => audit(tx,
+    await assert.rejects(db.asStorefrontServer(sealStorefrontScope(A, null), (tx) => audit(tx,
       { userId: null, companyId: B, actorKind: "loja" },
       "storefront_checkout", "sales_orders", B, {})),
       /sem_acesso_a_empresa/);
@@ -285,12 +285,12 @@ test("contadores: sem valor arbitrário, sem voltar, sem apagar",
     await assert.rejects(db.queryAs(viewerA,
       `select app.next_sales_document_number($1,'orcamento',2026)`,
       [A]), /sem_acesso_a_empresa/);
-    const viaLoja = await db.asStorefrontServer(A, (tx) =>
+    const viaLoja = await db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
       tx.query(
         `select app.next_sales_document_number($1,'encomenda',2026)
            as number`, [A]));
     assert.equal(Number((viaLoja.rows[0] as any).number), 3);
-    await assert.rejects(db.asStorefrontServer(A, (tx) =>
+    await assert.rejects(db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
       tx.query(
         `select app.next_sales_document_number($1,'encomenda',2026)`,
         [B])), /sem_acesso_a_empresa/);
@@ -312,9 +312,9 @@ test("grants/EXECUTE: catálogo fechado para anon, PUBLIC e loja",
        where n.nspname = 'app'
          and has_function_privilege('anon', p.oid, 'execute')
        order by 1`);
-    assert.deepEqual(anonFns.map((r) => r.proname), [
-      "public_storefront_image", "public_storefront_logo",
-      "storefront_company_id_for_slug"]);
+    // F9 (042): anon perdeu USAGE/EXECUTE no schema app;
+    // slug/imagem/logo são do app_server.
+    assert.deepEqual(anonFns.map((r) => r.proname), []);
     const publicFns = await admin(
       `select count(*)::int n from pg_proc p
         join pg_namespace n on n.oid = p.pronamespace
@@ -375,7 +375,7 @@ test("grants/EXECUTE: catálogo fechado para anon, PUBLIC e loja",
 
 test("loja escopada: empresa A não lê/escreve B nem altera governança/Pix/financeiro alheio",
   async () => {
-    await db.asStorefrontServer(A, async (tx) => {
+    await db.asStorefrontServer(sealStorefrontScope(A, null), async (tx) => {
       const own = await tx.query(
         `select id from public.customers where id=$1`,
         [customerA]);
@@ -437,19 +437,29 @@ test("loja escopada: empresa A não lê/escreve B nem altera governança/Pix/fin
       assert.equal(roles.role_admin, false);
       assert.equal(roles.ctx, A);
     });
-    // Sem contexto válido não abre transação da loja.
+    // Sem escopo selado não abre transação da loja: UUID cru
+    // (ou vazio) não é credencial (2.5).
     await assert.rejects(
-      db.asStorefrontServer("", async () => 1),
-      /companyId resolvido/);
-    // Resolução pública slug -> empresa (anon).
-    const resolved = await db.queryAsAnon(
-      `select app.storefront_company_id_for_slug('loja-a-seg')
-         as id`);
-    assert.equal((resolved.rows[0] as any).id, A);
-    const unknown = await db.queryAsAnon(
-      `select app.storefront_company_id_for_slug('nao-existe')
-         as id`);
-    assert.equal((unknown.rows[0] as any).id, null);
+      db.asStorefrontServer("" as never, async () => 1),
+      /escopo selado/);
+    await assert.rejects(
+      db.asStorefrontServer(A as never, async () => 1),
+      /escopo selado/);
+    // Resolução slug -> empresa pelo login mínimo (F9/042);
+    // anon não alcança o schema app.
+    const resolved = await db.asServer(async (tx) =>
+      (await tx.query(
+        `select app.storefront_company_id_for_slug('loja-a-seg')
+           as id`)).rows[0] as any);
+    assert.equal(resolved.id, A);
+    const unknown = await db.asServer(async (tx) =>
+      (await tx.query(
+        `select app.storefront_company_id_for_slug('nao-existe')
+           as id`)).rows[0] as any);
+    assert.equal(unknown.id, null);
+    await assert.rejects(db.queryAsAnon(
+      `select app.storefront_company_id_for_slug('loja-a-seg')`),
+      /permission denied/);
   });
 
 test("isolamento A×B básico para authenticated",
@@ -516,7 +526,7 @@ test("estoque: reserva não passa do disponível do lote",
       /estoque_insuficiente/);
     // Loja de outra empresa não reserva aqui; a da empresa, sim
     // dentro do disponível restante (40).
-    await assert.rejects(db.asStorefrontServer(B, (tx) =>
+    await assert.rejects(db.asStorefrontServer(sealStorefrontScope(B, null), (tx) =>
       tx.query(`select app.create_stock_reservation($1::jsonb)`,
         [payload(10, "seg-reserva-loja-b01")])),
       /sem_acesso_a_empresa/);

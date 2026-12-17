@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { Database } from "../lib/db/client";
+import { Database, sealStorefrontScope } from "../lib/db/client";
 
 // Correção obrigatória da Etapa 1 (038–040): matriz no banco,
 // grants fechados, estoque derivado, auditoria com allowlist,
@@ -179,14 +179,14 @@ test("grants: trigger sem EXECUTE, listas fechadas, função nova fechada",
        where n.nspname = 'app'
          and has_function_privilege('anon', p.oid, 'execute')
        order by 1`);
-    assert.deepEqual(anonFns.map((r) => r.proname), [
-      "public_storefront_image", "public_storefront_logo",
-      "storefront_company_id_for_slug"]);
+    // F9 (042): anon perdeu USAGE/EXECUTE no schema app;
+    // slug/imagem/logo são do app_server.
+    assert.deepEqual(anonFns.map((r) => r.proname), []);
     // Anexar trigger definer a tabela temporária: negado.
     await assert.rejects(db.queryAs(viewerA,
       `create temp table zz_probe (id int)`),
       /permission denied/);
-    await assert.rejects(db.asStorefrontServer(A, (tx) =>
+    await assert.rejects(db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
       tx.query(`select app.post_stock_operation('{}'::jsonb)`)),
       /permission denied/);
     // Função nova nasce fechada (default privileges da 038).
@@ -432,11 +432,11 @@ test("log_audit: allowlist, papel, loja e volume", async () => {
     await assert.rejects(db.queryAs(memberA,
       `select app.log_audit($1,'create','financial_entries',$1,
               '{}'::jsonb)`, [A]), /auditoria_nao_permitida/);
-    await assert.rejects(db.asStorefrontServer(A, (tx) =>
+    await assert.rejects(db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
       tx.query(
         `select app.log_audit($1,'create','categories',$1,
                 '{}'::jsonb)`, [A])), /auditoria_nao_permitida/);
-    await db.asStorefrontServer(A, (tx) =>
+    await db.asStorefrontServer(sealStorefrontScope(A, null), (tx) =>
       tx.query(
         `select app.log_audit($1,'storefront_checkout',
                 'sales_orders',$2,'{}'::jsonb)`, [A, orderA]));
@@ -461,7 +461,7 @@ test("log_audit: allowlist, papel, loja e volume", async () => {
 
 test("loja mínima: sem clientes/custos/financeiro/Pix geral nem outra empresa",
   async () => {
-    await db.asStorefrontServer(A, async (tx) => {
+    await db.asStorefrontServer(sealStorefrontScope(A, null), async (tx) => {
       const manual = await tx.query(
         `select id from public.customers where id = $1`,
         [customerA]);
@@ -504,9 +504,9 @@ test("loja mínima: sem clientes/custos/financeiro/Pix geral nem outra empresa",
     });
   });
 
-test("contexto cruzado: GUC forjado loja→membro e membro→loja negados",
+test("contexto cruzado: GUC forjado ignorado (claims mandam, 043)",
   async () => {
-    await db.asStorefrontServer(A, async (tx) => {
+    await db.asStorefrontServer(sealStorefrontScope(A, null), async (tx) => {
       await tx.query(`select set_config('app.user_id', $1, true)`,
         [ownerB]);
       const r = (await tx.query(
@@ -530,7 +530,9 @@ test("contexto cruzado: GUC forjado loja→membro e membro→loja negados",
                 app.current_user_id() uid`, [B])).rows[0] as any;
       assert.equal(r.loja_b, false);
       assert.equal(r.member_b, false);
-      assert.equal(r.uid, null);
+      // GUC forjado é ignorado (043): a identidade continua a
+      // das claims afirmadas pelo servidor, não some nem troca.
+      assert.equal(r.uid, memberA);
     });
   });
 

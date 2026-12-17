@@ -30,7 +30,7 @@ import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
 import {
-  assertStorefrontRateLimit, resolveStorefrontCompanyId,
+  assertStorefrontRateLimit, resolveStorefrontScope,
 } from "@/lib/repositories/storefront-abuse";
 import { upsertNotificationTx }
   from "@/lib/repositories/notifications-core";
@@ -83,8 +83,8 @@ export async function submitStorefrontReview(
 ) {
   const input = parseOrThrow(storefrontReviewSchema, rawInput);
   const now = nowOf(opts);
-  const companyId = await resolveStorefrontCompanyId(db, slug);
-  await assertStorefrontRateLimit(db, companyId, "avaliacao",
+  const scope = await resolveStorefrontScope(db, slug);
+  await assertStorefrontRateLimit(db, scope, "avaliacao",
     { now, ip: opts?.ip ?? null,
       contactHash: sha256(`gestconfeita-loja-token:${token}`) });
   if (honeypotTriggered(input.website))
@@ -101,8 +101,8 @@ export async function submitStorefrontReview(
     rating: input.rating, text: input.text ?? null,
     productId: input.productId ?? null,
   }));
-  if (!companyId) throw notFound();
-  return db.asStorefrontServer(companyId, async (tx) => {
+  if (!scope) throw notFound();
+  return db.asStorefrontServer(scope, async (tx) => {
     const settings = (await tx.query(
       `select s.* from public.storefront_settings s
        join public.companies co on co.id = s.company_id

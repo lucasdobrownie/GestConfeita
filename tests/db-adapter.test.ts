@@ -108,7 +108,7 @@ test("variável de desenvolvimento em production é recusada, não ignorada", ()
 test("configuração válida em production ainda recusa pelos gates pendentes", () => {
   assert.throws(
     () => assertEnvironmentAllowed(env(VALID_REMOTE)),
-    /gates das subetapas seguintes.*Sem fallback para PGlite/,
+    /gate da subetapa seguinte \(2\.6 Auth real\)\. Sem fallback para PGlite/,
   );
 });
 
@@ -129,7 +129,7 @@ test("getDb em preview recusa sem servir PGlite nem singleton dev", async () => 
     process.env.GESTCONFEITA_ENV = "preview";
     (process.env as Record<string,string>).NODE_ENV = "production";
     process.env.DATABASE_URL = VALID_REMOTE.DATABASE_URL;
-    assert.throws(() => getDb(), /gates das subetapas seguintes/);
+    assert.throws(() => getDb(), /gate da subetapa seguinte/);
   } finally {
     for (const [k, v] of saved) {
       if (v === undefined) delete process.env[k];
