@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, customerAnonymizeSchema, parseOrThrow,
@@ -15,6 +15,6 @@ export async function POST(
     if (!isUuid(id)) throw new ApiError(404, "nao_encontrado");
     const data = parseOrThrow(customerAnonymizeSchema, await body(req));
     return json(await anonymizeCustomer(
-      getDb(), devContext(), id, data.reason));
+      getDb(), await requireCompanyContext(req), id, data.reason));
   } catch (e) { return handleError(e); }
 }

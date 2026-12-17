@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json, paging } from "@/lib/api-helpers";
 import { ApiError, customerSchema, parseOrThrow } from "@/lib/validation";
 import { listCustomers, saveCustomer } from "@/lib/repositories/customers";
@@ -14,13 +14,13 @@ export async function GET(req: Request) {
       throw new ApiError(400, "filtro_invalido", "Status de cliente inválido.");
     if (source && !(CUSTOMER_SOURCES as readonly string[]).includes(source))
       throw new ApiError(400, "filtro_invalido", "Origem de cliente inválida.");
-    return json(await listCustomers(getDb(), devContext(),
+    return json(await listCustomers(getDb(), await requireCompanyContext(req),
       { q: p.q, page: p.page, pageSize: p.pageSize, status, source }));
   } catch (e) { return handleError(e); }
 }
 export async function POST(req: Request) {
   try {
     const data = parseOrThrow(customerSchema, await body(req));
-    return json(await saveCustomer(getDb(), devContext(), data), 201);
+    return json(await saveCustomer(getDb(), await requireCompanyContext(req), data), 201);
   } catch (e) { return handleError(e); }
 }

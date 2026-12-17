@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, financeInstallmentsSchema, parseOrThrow,
@@ -16,7 +16,7 @@ export async function POST(
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
     const data = parseOrThrow(financeInstallmentsSchema, await body(req));
     const result = await createInstallmentsForEntry(
-      getDb(), devContext(), id, data);
+      getDb(), await requireCompanyContext(req), id, data);
     return json(result, result.replayed ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, financeEntryUpdateSchema, parseOrThrow,
@@ -14,7 +14,7 @@ export async function GET(
   try {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
-    return json(await getFinanceEntry(getDb(), devContext(), id));
+    return json(await getFinanceEntry(getDb(), await requireCompanyContext(_req), id));
   } catch (e) { return handleError(e); }
 }
 export async function PUT(
@@ -24,6 +24,6 @@ export async function PUT(
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
     const data = parseOrThrow(financeEntryUpdateSchema, await body(req));
-    return json(await updateFinanceEntry(getDb(), devContext(), id, data));
+    return json(await updateFinanceEntry(getDb(), await requireCompanyContext(req), id, data));
   } catch (e) { return handleError(e); }
 }

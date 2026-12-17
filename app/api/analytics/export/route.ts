@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError } from "@/lib/api-helpers";
 import { getAnalyticsCsv } from "@/lib/repositories/analytics";
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const query = Object.fromEntries(new URL(req.url).searchParams);
-    const { csv, fileName } = await getAnalyticsCsv(getDb(), devContext(), query);
+    const { csv, fileName } = await getAnalyticsCsv(getDb(), await requireCompanyContext(req), query);
     return new Response(csv, {
       headers: {
         "content-type": "text/csv; charset=utf-8",

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { aiContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { bodyWithLimit, handleError, json } from "@/lib/api-helpers";
 import { aiSettingsSchema, parseOrThrow } from "@/lib/validation";
 import {
@@ -9,10 +9,10 @@ export const dynamic = "force-dynamic";
 // Configurações do assistente (Fase 10, etapa 1). Schema
 // estrito: cliente não manda modelo/cota de plano/empresa/
 // papel. Escrita só owner/admin no servidor; trava
-// anti-produção da rota de IA em aiContext().
-export async function GET() {
+// identidade verificada em requireCompanyContext.
+export async function GET(req: Request) {
   try {
-    const ctx = aiContext();
+    const ctx = await requireCompanyContext(req);
     const res = json(await getAiSettings(getDb(), ctx));
     res.headers.set("cache-control", "no-store");
     return res;
@@ -20,7 +20,7 @@ export async function GET() {
 }
 export async function PUT(req: Request) {
   try {
-    const ctx = aiContext();
+    const ctx = await requireCompanyContext(req);
     const data = parseOrThrow(aiSettingsSchema,
       await bodyWithLimit(req, 16 * 1024));
     const res = json(await updateAiSettings(getDb(), ctx, data));

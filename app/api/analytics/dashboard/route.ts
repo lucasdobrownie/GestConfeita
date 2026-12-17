@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { getAnalyticsDashboard } from "@/lib/repositories/analytics";
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const query = Object.fromEntries(new URL(req.url).searchParams);
-    const res = json(await getAnalyticsDashboard(getDb(), devContext(), query));
+    const res = json(await getAnalyticsDashboard(getDb(), await requireCompanyContext(req), query));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

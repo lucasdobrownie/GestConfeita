@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { aiContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import {
   bodyWithLimit, handleError, isUuid, json,
 } from "@/lib/api-helpers";
@@ -15,7 +15,7 @@ export async function POST(
   req: Request, { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = aiContext();
+    const ctx = await requireCompanyContext(req);
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
     const data = parseOrThrow(aiMessageCreateSchema,

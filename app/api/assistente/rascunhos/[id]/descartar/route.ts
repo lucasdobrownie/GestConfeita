@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { aiContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, isUuid, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import { discardAiDraftCard }
@@ -10,7 +10,7 @@ export async function POST(
   _req: Request, { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = aiContext();
+    const ctx = await requireCompanyContext(_req);
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
     const res = json(

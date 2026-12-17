@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   createAnalyticsGoal, listAnalyticsGoals,
@@ -7,9 +7,9 @@ import {
 export const dynamic = "force-dynamic";
 // Metas configuráveis (Fase 8). Criação só owner/admin no servidor;
 // sem meta padrão inventada.
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const res = json(await listAnalyticsGoals(getDb(), devContext()));
+    const res = json(await listAnalyticsGoals(getDb(), await requireCompanyContext(req)));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }
@@ -17,7 +17,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const res = json(await createAnalyticsGoal(
-      getDb(), devContext(), await body(req)), 201);
+      getDb(), await requireCompanyContext(req), await body(req)), 201);
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

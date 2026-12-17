@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   deactivateAnalyticsGoal, updateAnalyticsGoal,
@@ -12,7 +12,7 @@ export async function PUT(req: Request,
   try {
     const { id } = await params;
     const res = json(await updateAnalyticsGoal(
-      getDb(), devContext(), id, await body(req)));
+      getDb(), await requireCompanyContext(req), id, await body(req)));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }
@@ -21,7 +21,7 @@ export async function DELETE(_req: Request,
   { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const res = json(await deactivateAnalyticsGoal(getDb(), devContext(), id));
+    const res = json(await deactivateAnalyticsGoal(getDb(), await requireCompanyContext(_req), id));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

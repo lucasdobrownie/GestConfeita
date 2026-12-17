@@ -1,10 +1,10 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { listInstallmentGroups }
   from "@/lib/repositories/finance-schedule";
 export const dynamic = "force-dynamic";
-export async function GET() {
-  try { return json(await listInstallmentGroups(getDb(), devContext())); }
+export async function GET(req: Request) {
+  try { return json(await listInstallmentGroups(getDb(), await requireCompanyContext(req))); }
   catch (e) { return handleError(e); }
 }
