@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import {
   body, handleError, isUuid, json,
 } from "@/lib/api-helpers";
@@ -22,7 +22,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    return json(await getSalesOrder(getDb(), devContext(),
+    return json(await getSalesOrder(getDb(), await requireCompanyContext(_req),
       requireUuid(id)));
   } catch (e) { return handleError(e); }
 }
@@ -34,7 +34,7 @@ export async function PUT(
   try {
     const { id } = await params;
     const data = parseOrThrow(salesOrderSchema, await body(req));
-    return json(await updateSalesOrder(getDb(), devContext(),
+    return json(await updateSalesOrder(getDb(), await requireCompanyContext(req),
       requireUuid(id), data));
   } catch (e) { return handleError(e); }
 }
@@ -45,7 +45,7 @@ export async function PATCH(
     const { id } = await params;
     const data = parseOrThrow(salesOrderLimitedEditSchema,
       await body(req));
-    return json(await limitedEditSalesOrder(getDb(), devContext(),
+    return json(await limitedEditSalesOrder(getDb(), await requireCompanyContext(req),
       requireUuid(id), data));
   } catch (e) { return handleError(e); }
 }
@@ -54,7 +54,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
-    return json(await deleteSalesOrder(getDb(), devContext(),
+    return json(await deleteSalesOrder(getDb(), await requireCompanyContext(_req),
       requireUuid(id)));
   } catch (e) { return handleError(e); }
 }

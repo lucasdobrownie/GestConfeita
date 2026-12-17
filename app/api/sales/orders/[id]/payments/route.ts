@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, parseOrThrow, salesPaymentSchema,
@@ -18,7 +18,7 @@ export async function GET(
   try {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
-    return json(await listSalesPayments(getDb(), devContext(), id));
+    return json(await listSalesPayments(getDb(), await requireCompanyContext(_req), id));
   } catch (e) { return handleError(e); }
 }
 export async function POST(
@@ -53,7 +53,7 @@ export async function POST(
     }
     const input = parseOrThrow(salesPaymentSchema, data);
     const result = await registerSalesPayment(
-      getDb(), devContext(), id, input, proof);
+      getDb(), await requireCompanyContext(req), id, input, proof);
     return json(result, result.replayed ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

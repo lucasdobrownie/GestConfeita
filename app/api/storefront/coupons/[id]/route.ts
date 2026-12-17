@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   deleteStorefrontCoupon, saveStorefrontCoupon,
@@ -10,7 +10,7 @@ export async function PUT(req: Request,
   try {
     const { id } = await params;
     const res = json(await saveStorefrontCoupon(
-      getDb(), devContext(), await body(req), id));
+      getDb(), await requireCompanyContext(req), await body(req), id));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }
@@ -20,7 +20,7 @@ export async function DELETE(_req: Request,
   try {
     const { id } = await params;
     const res = json(await deleteStorefrontCoupon(
-      getDb(), devContext(), id));
+      getDb(), await requireCompanyContext(_req), id));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

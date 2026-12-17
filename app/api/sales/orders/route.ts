@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json, paging } from "@/lib/api-helpers";
 import {
   ApiError, parseOrThrow, salesOrderSchema,
@@ -44,7 +44,7 @@ export async function GET(req: Request) {
       throw new ApiError(400, "filtro_invalido",
         "Status de pagamento inválido.");
     }
-    return json(await listSalesOrders(getDb(), devContext(), {
+    return json(await listSalesOrders(getDb(), await requireCompanyContext(req), {
       q: p.q, page: p.page, pageSize: p.pageSize, kind, status,
       customerId: p.params.get("customerId") ?? undefined,
       fulfillment,
@@ -61,6 +61,6 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const data = parseOrThrow(salesOrderSchema, await body(req));
-    return json(await createSalesOrder(getDb(), devContext(), data), 201);
+    return json(await createSalesOrder(getDb(), await requireCompanyContext(req), data), 201);
   } catch (e) { return handleError(e); }
 }

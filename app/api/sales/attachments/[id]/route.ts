@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import {
@@ -14,7 +14,7 @@ export async function GET(
   try {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
-    const file = await getSalesAttachmentFile(getDb(), devContext(), id);
+    const file = await getSalesAttachmentFile(getDb(), await requireCompanyContext(_req), id);
     return new Response(new Uint8Array(file.bytes), {
       headers: {
         "content-type": file.mimeType,
@@ -34,7 +34,7 @@ export async function DELETE(
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
     const data = await body(req).catch(() => ({}));
-    return json(await deleteSalesAttachment(getDb(), devContext(), id,
+    return json(await deleteSalesAttachment(getDb(), await requireCompanyContext(req), id,
       typeof data?.reason === "string" ? data.reason : null));
   } catch (e) { return handleError(e); }
 }

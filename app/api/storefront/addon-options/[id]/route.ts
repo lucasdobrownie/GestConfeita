@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import {
   deleteStorefrontAddonOption, getStorefrontAdmin,
@@ -13,12 +13,12 @@ export async function PUT(req: Request,
   { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const admin = await getStorefrontAdmin(getDb(), devContext());
+    const admin = await getStorefrontAdmin(getDb(), await requireCompanyContext(req));
     const group = admin.addonGroups.find((g: any) =>
       g.options.some((o: any) => o.id === id));
     if (!group) throw new ApiError(404, "nao_encontrado");
     const res = json(await saveStorefrontAddonOption(
-      getDb(), devContext(), group.id, await body(req), id));
+      getDb(), await requireCompanyContext(req), group.id, await body(req), id));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }
@@ -28,7 +28,7 @@ export async function DELETE(_req: Request,
   try {
     const { id } = await params;
     const res = json(await deleteStorefrontAddonOption(
-      getDb(), devContext(), id));
+      getDb(), await requireCompanyContext(_req), id));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

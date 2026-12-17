@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json, paging } from "@/lib/api-helpers";
 import { goodsReceiptSchema, parseOrThrow } from "@/lib/validation";
 import {
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const p = paging(req);
-    return json(await listGoodsReceipts(getDb(), devContext(), {
+    return json(await listGoodsReceipts(getDb(), await requireCompanyContext(req), {
       q: p.q, page: p.page, pageSize: p.pageSize,
       purchaseOrderId: p.params.get("purchaseOrderId") ?? undefined,
       supplierId: p.params.get("supplierId") ?? undefined,
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const data = parseOrThrow(goodsReceiptSchema, await body(req));
-    const result = await createGoodsReceipt(getDb(), devContext(), data);
+    const result = await createGoodsReceipt(getDb(), await requireCompanyContext(req), data);
     return json(result, result.deduplicated ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

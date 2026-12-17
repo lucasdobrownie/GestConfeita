@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, stockReportQuerySchema } from "@/lib/validation";
 import {
@@ -25,7 +25,7 @@ export async function GET(req: Request) {
       days: query.days,
     };
     if (query.format === "csv") {
-      const csv = await stockReportCsvExport(getDb(), devContext(), opts);
+      const csv = await stockReportCsvExport(getDb(), await requireCompanyContext(req), opts);
       return new Response(csv, {
         headers: {
           "content-type": "text/csv; charset=utf-8",
@@ -34,6 +34,6 @@ export async function GET(req: Request) {
         },
       });
     }
-    return json(await stockReport(getDb(), devContext(), opts));
+    return json(await stockReport(getDb(), await requireCompanyContext(req), opts));
   } catch (e) { return handleError(e); }
 }

@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, isUuid, json } from "@/lib/api-helpers";
 import {
   ApiError, parseOrThrow, salesMessageStateSchema,
@@ -16,6 +16,6 @@ export async function PATCH(
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
     const data = parseOrThrow(salesMessageStateSchema, await body(req));
     return json(await updateMessageState(
-      getDb(), devContext(), id, data.state));
+      getDb(), await requireCompanyContext(req), id, data.state));
   } catch (e) { return handleError(e); }
 }

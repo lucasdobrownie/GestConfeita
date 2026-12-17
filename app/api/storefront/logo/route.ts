@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import {
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
       throw new ApiError(400, "dados_invalidos",
         "Envie a imagem do logo (JPG, PNG ou WebP, até 5 MB).");
     const res = json(await uploadStorefrontLogo(
-      getDb(), devContext(), {
+      getDb(), await requireCompanyContext(req), {
         bytes: new Uint8Array(await file.arrayBuffer()),
         declaredType: file.type,
       }), 201);
@@ -23,10 +23,10 @@ export async function POST(req: Request) {
     return res;
   } catch (e) { return handleError(e); }
 }
-export async function DELETE() {
+export async function DELETE(req: Request) {
   try {
     const res = json(await removeStorefrontLogo(
-      getDb(), devContext()));
+      getDb(), await requireCompanyContext(req)));
     res.headers.set("cache-control", "no-store");
     return res;
   } catch (e) { return handleError(e); }

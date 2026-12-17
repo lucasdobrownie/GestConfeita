@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { body, handleError, json } from "@/lib/api-helpers";
 import { parseOrThrow, reverseGoodsReceiptSchema } from "@/lib/validation";
 import { reverseGoodsReceipt } from "@/lib/repositories/purchases";
@@ -11,7 +11,7 @@ export async function POST(
   try {
     const { id } = await params;
     const data = parseOrThrow(reverseGoodsReceiptSchema, await body(req));
-    const result = await reverseGoodsReceipt(getDb(), devContext(), id, data);
+    const result = await reverseGoodsReceipt(getDb(), await requireCompanyContext(req), id, data);
     return json(result, result.deduplicated ? 200 : 201);
   } catch (e) { return handleError(e); }
 }

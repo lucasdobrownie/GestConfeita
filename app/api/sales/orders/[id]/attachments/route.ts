@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db/client";
-import { devContext } from "@/lib/context/dev-context";
+import { requireCompanyContext } from "@/lib/auth/company-context";
 import { handleError, isUuid, json } from "@/lib/api-helpers";
 import { ApiError, parseOrThrow, salesAttachmentMetaSchema } from "@/lib/validation";
 import { getSalesOrder } from "@/lib/repositories/sales";
@@ -14,7 +14,7 @@ export async function GET(
   try {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
-    const order = await getSalesOrder(getDb(), devContext(), id);
+    const order = await getSalesOrder(getDb(), await requireCompanyContext(_req), id);
     return json({ items: order.attachments, role: order.role });
   } catch (e) { return handleError(e); }
 }
@@ -39,7 +39,7 @@ export async function POST(
     if (paymentId && !isUuid(paymentId)) {
       throw new ApiError(400, "id_invalido");
     }
-    const result = await addSalesAttachment(getDb(), devContext(), {
+    const result = await addSalesAttachment(getDb(), await requireCompanyContext(req), {
       orderId: id, itemId: meta.salesOrderItemId ?? null, paymentId,
     }, {
       purpose: meta.purpose,
