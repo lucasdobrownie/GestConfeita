@@ -41,6 +41,9 @@ import {
 } from "@/lib/storage/local";
 import { removeAttachmentFile }
   from "@/lib/storage/attachments";
+import {
+  lockBaseRowTx, rereadRowTx,
+} from "@/lib/repositories/permissions";
 
 export interface StorefrontReviewsOpts {
   now?: Date;
@@ -104,7 +107,7 @@ export async function submitStorefrontReview(
   if (!scope) throw notFound();
   return db.asStorefrontServer(scope, async (tx) => {
     const settings = (await tx.query(
-      `select s.* from public.storefront_settings s
+      `select s.company_id, s.slug, s.is_enabled, s.display_name, s.description, s.primary_color, s.background_color, s.whatsapp, s.instagram, s.pickup_address, s.min_lead_time_hours, s.booking_horizon_days, s.slot_interval_minutes, s.max_orders_per_slot, s.deposit_payment_deadline_minutes, s.accepts_pickup, s.accepts_delivery, s.accepts_pay_on_pickup, s.accepts_pay_on_delivery, s.accept_made_to_order_without_capacity, s.show_low_stock, s.low_stock_threshold, s.reviews_enabled, s.review_moderation_required, s.terms_text, s.cancellation_policy_text, s.created_at, s.updated_at, s.updated_by from public.storefront_settings s
        join public.companies co on co.id = s.company_id
          and co.status = 'ativa' and co.deleted_at is null
        where s.is_enabled and (s.slug = $1 or exists (
@@ -176,19 +179,22 @@ export async function submitStorefrontReview(
 
     const status = initialReviewStatus(
       Boolean(settings.review_moderation_required));
-    const inserted = (await tx.query(
+    const insertedId = (await tx.query(
       `insert into public.storefront_reviews(
          company_id, sales_order_id, storefront_order_id,
          product_id, product_title_snapshot, rating, review_text,
          display_name, status, idempotency_key, payload_hash)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-       returning *`,
+       returning id`,
       [row.company_id, row.sales_order_id,
         row.storefront_order_id, input.productId ?? null,
         productTitle, input.rating, input.text ?? null,
         displayFirstName(row.customer_snapshot?.name ?? "Cliente"),
         status, input.idempotencyKey, payloadHash],
     )).rows[0] as any;
+    // 2.7: relê pela base escopada da loja.
+    const inserted = await rereadRowTx(
+      tx, ctx, "storefront_reviews", insertedId.id);
     await insertEventTx(tx, ctx, row.sales_order_id,
       "loja_avaliacao_recebida", row.order_status,
       row.order_status, {
@@ -237,8 +243,8 @@ function internalShape(row: any) {
 
 const REVIEW_SELECT = `
   select r.*, o.order_number, o.order_year
-  from public.storefront_reviews r
-  join public.sales_orders o
+  from public.storefront_reviews_operational r
+  join public.sales_orders_operational o
     on o.company_id = r.company_id and o.id = r.sales_order_id`;
 
 /**
@@ -266,7 +272,7 @@ export async function listStorefrontReviews(
     }
     const settings = (await tx.query(
       `select reviews_enabled, review_moderation_required
-       from public.storefront_settings where company_id = $1`,
+       from public.storefront_settings_operational where company_id = $1`,
       [ctx.companyId])).rows[0] as any;
     const config = {
       reviewsEnabled: settings?.reviews_enabled ?? true,
@@ -293,9 +299,11 @@ async function loadReviewTx(
       .test(reviewId))
     throw new ApiError(404, "avaliacao_nao_encontrada",
       "Avaliação não encontrada nesta empresa.");
+  // 2.7: trava por id na base e relê pela view operacional.
+  await lockBaseRowTx(tx, ctx, "storefront_reviews", reviewId);
   const row = (await tx.query(
-    `${REVIEW_SELECT} where r.company_id = $1 and r.id = $2
-     for update of r`, [ctx.companyId, reviewId],
+    `${REVIEW_SELECT} where r.company_id = $1 and r.id = $2`,
+    [ctx.companyId, reviewId],
   )).rows[0] as any;
   if (!row)
     throw new ApiError(404, "avaliacao_nao_encontrada",
@@ -322,7 +330,7 @@ export async function moderateStorefrontReview(
     const row = await loadReviewTx(tx, ctx, reviewId);
     if (row.status === target)
       return { ...internalShape(row), replayed: true };
-    const updated = (await tx.query(
+    await tx.query(
       `update public.storefront_reviews
        set status = $3, moderated_by = $4, moderated_at = $5,
            moderation_reason = $6,
@@ -332,10 +340,11 @@ export async function moderateStorefrontReview(
              then store_reply_at else null end,
            store_reply_by = case when $3 = 'aprovada'
              then store_reply_by else null end
-       where company_id = $1 and id = $2 returning *`,
+       where company_id = $1 and id = $2 returning id`,
       [ctx.companyId, reviewId, target, ctx.userId,
-        now.toISOString(), input.reason ?? null],
-    )).rows[0] as any;
+        now.toISOString(), input.reason ?? null]);
+    const updated = await rereadRowTx(
+      tx, ctx, "storefront_reviews", reviewId);
     await insertEventTx(tx, ctx, row.sales_order_id,
       "loja_avaliacao_moderada", null, null, {
         summary: { from: row.status, to: target,
@@ -365,14 +374,15 @@ export async function replyStorefrontReview(
       throw new ApiError(409, "resposta_invalida",
         "Só avaliação aprovada (visível na loja) recebe "
         + "resposta da loja.");
-    const updated = (await tx.query(
+    await tx.query(
       `update public.storefront_reviews
        set store_reply = $3, store_reply_at = $4,
            store_reply_by = $5
-       where company_id = $1 and id = $2 returning *`,
+       where company_id = $1 and id = $2 returning id`,
       [ctx.companyId, reviewId, input.reply.trim(),
-        now.toISOString(), ctx.userId],
-    )).rows[0] as any;
+        now.toISOString(), ctx.userId]);
+    const updated = await rereadRowTx(
+      tx, ctx, "storefront_reviews", reviewId);
     await audit(tx, ctx, "storefront_review_replied",
       "storefront_reviews", reviewId, {
         orderLabel: orderLabelOf(row) });
@@ -399,7 +409,7 @@ export async function uploadStorefrontLogo(
       const role = await roleOf(tx, ctx);
       requireAdmin(role);
       const settings = (await tx.query(
-        `select slug from public.storefront_settings
+        `select slug from public.storefront_settings_operational
          where company_id = $1`, [ctx.companyId],
       )).rows[0] as any;
       if (!settings)

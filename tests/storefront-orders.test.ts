@@ -332,15 +332,15 @@ test("Pix só no pedido/token: fora do catálogo/cotação, outra " +
     await assert.rejects(db.queryAsAnon(
       `select * from public.storefront_orders`));
     const viewerRows = await db.queryAs(viewerA,
-      `select * from public.storefront_orders
+      `select * from public.storefront_orders_operational
        where company_id=$1`, [A]);
     assert.equal(viewerRows.rows.length, 0);
     const memberRows = await db.queryAs(memberA,
-      `select * from public.storefront_orders
+      `select * from public.storefront_orders_operational
        where company_id=$1`, [A]);
     assert.ok(memberRows.rows.length >= 1);
     const otherRows = await db.queryAs(ownerB,
-      `select * from public.storefront_orders
+      `select * from public.storefront_orders_operational
        where company_id=$1`, [A]);
     assert.equal(otherRows.rows.length, 0);
   });
@@ -443,8 +443,9 @@ test("verificação member confirma uma vez: sinal idempotente, " +
       }, { now: at(20) });
     assert.equal(verified.paymentState, "confirmado_manual");
     assert.equal(verified.status, "confirmado");
-    assert.equal(verified.verificationExternalReference,
-      "E2E-PIX-TESTE-1");
+    // 2.7: referência externa é financeira; member sem
+    // liberação verifica, mas não lê a referência no shape.
+    assert.equal(verified.verificationExternalReference, null);
     const retry = await verifyStorefrontPayment(
       db, member, ids.storefront1, {
         idempotencyKey: key("verificar"),

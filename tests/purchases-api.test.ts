@@ -511,7 +511,7 @@ test("RLS: duas empresas e papéis não cruzam compras", async () => {
        purchase_unit_code, unit_price, line_total)
      values ($1,$2,$3,1,'kg',1,1)`, [B, order.id, itemId]));
   const crossRead = await db.queryAs(viewerA,
-    `select * from public.purchase_orders where company_id=$1`, [B]);
+    `select * from public.purchase_orders_operational where company_id=$1`, [B]);
   assert.equal(crossRead.rows.length, 0);
   // Viewer lê, mas não recebe nem cancela.
   const viewerList = await listGoodsReceipts(db, viewerCtx,

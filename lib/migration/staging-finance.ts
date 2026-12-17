@@ -317,7 +317,7 @@ async function findOrderTx(
 ) {
   if (!legacyOrderRef) return null;
   const direct = (await tx.query(
-    `select id, status, customer_id from public.sales_orders
+    `select id, status, customer_id from public.sales_orders_operational
      where company_id=$1 and legacy_id=$2 and deleted_at is null`,
     [ctx.companyId, legacyOrderRef])).rows[0] as any;
   if (direct) return direct;
@@ -329,7 +329,7 @@ async function findOrderTx(
     [ctx.companyId, legacyOrderRef])).rows[0] as any;
   if (!staged?.id) return null;
   return (await tx.query(
-    `select id, status, customer_id from public.sales_orders
+    `select id, status, customer_id from public.sales_orders_operational
      where company_id=$1 and id=$2`,
     [ctx.companyId, staged.id])).rows[0] as any;
 }
@@ -352,7 +352,7 @@ async function matchSalesPaymentTx(
     ?? (input.dueDate ? new Date(`${input.dueDate}T12:00:00Z`) : null);
   const rows = (await tx.query(
     `select p.id, p.amount, p.paid_at, p.kind
-     from public.sales_order_payments p
+     from public.sales_order_payments_operational p
      where p.company_id=$1 and p.sales_order_id=$2
        and p.kind = any($3::text[])
        and not exists (
@@ -465,7 +465,7 @@ export async function migrateLegacyFinance(
       let accountId = input.accountId ?? null;
       if (accountId) {
         const account = (await tx.query(
-          `select id, is_active from public.financial_accounts
+          `select id, is_active from public.financial_accounts_operational
            where company_id=$1 and id=$2`,
           [ctx.companyId, accountId])).rows[0] as any;
         if (!account) {

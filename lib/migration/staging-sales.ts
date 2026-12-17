@@ -49,6 +49,8 @@ import {
 } from "@/lib/repositories/sales";
 import { syncProductionDemands }
   from "@/lib/repositories/production";
+import { rereadRowTx }
+  from "@/lib/repositories/permissions";
 import {
   removeAttachmentFile, sanitizeOriginalName, saveAttachmentFile,
   sha256Hex, sniffAttachment, MAX_ATTACHMENT_BYTES,
@@ -268,14 +270,14 @@ async function migrateCustomerRow(
       // Já migrado antes (legacy_id) ou duplicidade por contato:
       // vincula ao cadastro existente, nunca duplica a pessoa.
       let customer = (await tx.query(
-        `select id from public.customers
+        `select id from public.customers_operational
          where company_id=$1 and legacy_id=$2 and deleted_at is null`,
         [ctx.companyId, staging.legacy_id])).rows[0] as any;
       let linkedDuplicate = false;
       if (!customer && (phone.normalized || email.normalized)) {
         customer = (await tx.query(
-          `select c.id from public.customers c
-           join public.customer_contacts cc
+          `select c.id from public.customers_operational c
+           join public.customer_contacts_operational cc
              on cc.company_id=c.company_id and cc.customer_id=c.id
              and cc.deleted_at is null
            where c.company_id=$1 and c.deleted_at is null
@@ -377,7 +379,7 @@ async function saveLegacyAttachmentTx(
   },
 ): Promise<string | null> {
   const existing = (await tx.query(
-    `select id from public.sales_attachments
+    `select id from public.sales_attachments_operational
      where company_id=$1 and legacy_id=$2 and deleted_at is null`,
     [ctx.companyId, input.legacyId])).rows[0] as any;
   if (existing) return existing.id;
@@ -444,7 +446,7 @@ async function migrateOrderRow(
         return { status: "ja_migrado" as const };
       }
       const already = (await tx.query(
-        `select id from public.sales_orders
+        `select id from public.sales_orders_operational
          where company_id=$1 and legacy_id=$2`,
         [ctx.companyId, staging.legacy_id])).rows[0] as any;
       if (already) {
@@ -551,8 +553,8 @@ async function migrateOrderRow(
         [ctx.companyId, year])).rows[0] as any;
       const customer = (await tx.query(
         `select c.name, cc.kind, cc.normalized_value, cc.can_message
-         from public.customers c
-         left join public.customer_contacts cc
+         from public.customers_operational c
+         left join public.customer_contacts_operational cc
            on cc.company_id=c.company_id and cc.customer_id=c.id
            and cc.deleted_at is null and cc.is_primary
          where c.company_id=$1 and c.id=$2`,
@@ -578,7 +580,7 @@ async function migrateOrderRow(
           creditSettlementsCents: 0, netPaidCents: paidCents,
         },
       });
-      const order = (await tx.query(
+      const insertedOrder = (await tx.query(
         `insert into public.sales_orders(
            company_id, customer_id, document_kind, status, origin,
            order_number, order_year, fulfillment,
@@ -596,7 +598,7 @@ async function migrateOrderRow(
            $8::jsonb,$9::jsonb,$10::jsonb,$11,0,'valor',$12,$12,$13,
            $14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$25,$26,
            $27)
-         returning *`,
+         returning id`,
         [ctx.companyId, customerId, intermediate,
           Number(numberRow.number), year, fulfillment,
           scheduledAt?.toISOString() ?? null,
@@ -643,6 +645,9 @@ async function migrateOrderRow(
               : ""),
           staging.legacy_id, ctx.userId, createdAt.toISOString(),
           settings.timezone])).rows[0] as any;
+      // 2.7: relê pela view operacional mascarada.
+      const order = await rereadRowTx(
+        tx, ctx, "sales_orders", insertedOrder.id);
 
       // Itens: receita antiga mapeada p/ produto/variação quando o
       // staging de receitas vinculou; senão personalizado com a
@@ -666,7 +671,7 @@ async function migrateOrderRow(
              join public.products p
                on p.company_id=st.company_id and p.id=st.product_id
                and p.deleted_at is null
-             join public.product_variants v
+             join public.product_variants_operational v
                on v.company_id=p.company_id and v.product_id=p.id
                and v.deleted_at is null
              where st.company_id=$1 and st.legacy_id=$2
@@ -679,7 +684,7 @@ async function migrateOrderRow(
           recipeLink = (await tx.query(
             `select l.*, rv.yield_qty as recipe_yield_qty
              from public.product_variant_recipes l
-             left join public.recipe_versions rv
+             left join public.recipe_versions_operational rv
                on rv.company_id=l.company_id
                and rv.id=l.recipe_version_id
              where l.company_id=$1 and l.product_variant_id=$2
@@ -831,25 +836,32 @@ async function migrateOrderRow(
       let current = intermediate;
       for (const next of path[finalStatus] ?? []) {
         await tx.query(
+          // 2.7: valores atuais por parâmetro (autorrefência a
+          // coluna sensível na base é negada pelo grant).
           `update public.sales_orders
            set status=$3, version=version+1, updated_by=$4,
                delivered_at = case when $3='entregue'
-                 then coalesce(scheduled_start_at, $5::timestamptz)
-                 else delivered_at end,
+                 then coalesce($6::timestamptz, $5::timestamptz)
+                 else $7::timestamptz end,
                delivered_by = case when $3='entregue' then $4
-                 else delivered_by end,
+                 else $8::uuid end,
                cancelled_at = case when $3='cancelado'
-                 then $5::timestamptz else cancelled_at end,
+                 then $5::timestamptz else $9::timestamptz end,
                cancelled_by = case when $3='cancelado' then $4
-                 else cancelled_by end,
+                 else $10::uuid end,
                cancellation_reason_code = case when $3='cancelado'
-                 then 'outro' else cancellation_reason_code end,
+                 then 'outro' else $11 end,
                cancellation_notes = case when $3='cancelado'
                  then 'Cancelada no sistema anterior (migração).'
-                 else cancellation_notes end
+                 else $12 end
            where company_id=$1 and id=$2`,
           [ctx.companyId, order.id, next, ctx.userId,
-            createdAt.toISOString()]);
+            createdAt.toISOString(),
+            order.scheduled_start_at ?? null,
+            order.delivered_at ?? null, order.delivered_by ?? null,
+            order.cancelled_at ?? null, order.cancelled_by ?? null,
+            order.cancellation_reason_code ?? null,
+            order.cancellation_notes ?? null]);
         current = next;
       }
       void current;
@@ -929,7 +941,7 @@ async function insertLegacyPaymentTx(
 ): Promise<"migrado" | "ja_migrado"> {
   const payload = staging.payload ?? {};
   const already = (await tx.query(
-    `select id from public.sales_order_payments
+    `select id from public.sales_order_payments_operational
      where company_id=$1 and legacy_id=$2`,
     [ctx.companyId, staging.legacy_id])).rows[0] as any;
   if (already) {
@@ -982,7 +994,7 @@ async function insertLegacyPaymentTx(
   }
   const paidBefore = Number((await tx.query(
     `select coalesce(sum(amount),0) as total
-     from public.sales_order_payments
+     from public.sales_order_payments_operational
      where company_id=$1 and sales_order_id=$2
        and kind in ('sinal','saldo','parcial')`,
     [ctx.companyId, order.id])).rows[0]?.total ?? 0);
@@ -1070,7 +1082,7 @@ async function migratePaymentRow(
           + "pagamento");
       }
       const order = (await tx.query(
-        `select id, status, total_amount from public.sales_orders
+        `select id, status, total_amount from public.sales_orders_operational
          where company_id=$1 and id=$2`,
         [ctx.companyId, orderStaging.migrated_sales_order_id],
       )).rows[0] as any;
@@ -1147,12 +1159,13 @@ export async function migrateStagingSales(
                 else 0 end), 0) as net_paid,
               coalesce(sum(case when p.kind='reembolso'
                 then p.amount else 0 end), 0) as refunded
-       from public.sales_orders o
-       left join public.sales_order_payments p
+       from public.sales_orders_operational o
+       left join public.sales_order_payments_operational p
          on p.company_id=o.company_id and p.sales_order_id=o.id
        where o.company_id=$1 and o.origin='migracao'
          and o.deleted_at is null
-       group by o.id`,
+       group by o.id, o.status, o.total_amount,
+              o.deposit_required_amount, o.payment_status`,
       [ctx.companyId])).rows as any[];
     for (const order of orders) {
       const summary = summarizePayments({

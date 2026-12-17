@@ -502,7 +502,7 @@ test("RLS: empresa B não lê nem movimenta estoque de A; papéis da matriz", as
     `select * from public.stock_items where id=$1`, [itemId]);
   assert.equal(direct.rows.length, 0);
   const directOps = await db.queryAs(ownerB,
-    `select * from public.stock_operations where company_id=$1`, [A]);
+    `select * from public.stock_operations_operational where company_id=$1`, [A]);
   assert.equal(directOps.rows.length, 0);
   await assert.rejects(postStockOperation(db, ctxB, {
     operationKind: "saida_manual", idempotencyKey: key(),

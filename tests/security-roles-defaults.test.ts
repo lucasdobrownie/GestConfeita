@@ -162,8 +162,8 @@ test("042: matriz re-concedida sem resíduo destrutivo (F1)", async () => {
   const expected: Record<string, [number, number, number, number]> = {
     // SELECT, INSERT, UPDATE, DELETE — estado limpo 001–041.
     anon: [14, 0, 0, 0],
-    authenticated: [128, 102, 99, 71],
-    storefront_server: [70, 27, 26, 1],
+    authenticated: [123, 102, 99, 71], // 2.7: SELECT de tabela nas 37 mistas vira coluna+view
+    storefront_server: [61, 25, 16, 1], // 2.7/046: loja mínima (coluna/restritiva)
   };
   for (const [role, want] of Object.entries(expected)) {
     const [counts] = await admin(
@@ -191,7 +191,9 @@ test("042: matriz re-concedida sem resíduo destrutivo (F1)", async () => {
       role,
     );
   }
-  // Column ACLs: só as 4 colunas públicas de profiles.
+  // Column ACLs: 4 públicas de profiles + 2.7 (045/046):
+  // colunas não sensíveis das 37 mistas p/ authenticated e
+  // colunas mínimas da loja. Nenhuma sensível A1 com ACL.
   const cols = await admin(
     `select c.relname, a.attname, a.attacl::text as acl
      from pg_attribute a
@@ -200,16 +202,22 @@ test("042: matriz re-concedida sem resíduo destrutivo (F1)", async () => {
      where n.nspname in ('public','app') and a.attacl is not null
      order by 1, 2`,
   );
-  assert.deepEqual(
-    cols.map((c) => `${c.relname}.${c.attname}`),
-    [
-      "profiles.created_at",
-      "profiles.display_name",
-      "profiles.id",
-      "profiles.updated_at",
-    ],
-  );
-  for (const c of cols) assert.match(c.acl, /authenticated=r\//);
+  const names = cols.map((c) => `${c.relname}.${c.attname}`);
+  assert.equal(names.length, 626);
+  for (const p of ["profiles.created_at", "profiles.display_name",
+    "profiles.id", "profiles.updated_at"])
+    assert.ok(names.includes(p), p);
+  // Sensível A1 sem SELECT de coluna p/ authenticated (a loja
+  // tem grant próprio escopado em parte delas, 046).
+  const authCols = new Set(cols
+    .filter((c) => /authenticated=r\//.test(c.acl))
+    .map((c) => `${c.relname}.${c.attname}`));
+  for (const sensitive of ["customers.document",
+    "sales_orders.total_amount",
+    "stock_item_balances.average_unit_cost",
+    "sales_attachments.storage_path",
+    "financial_accounts.opening_balance"])
+    assert.ok(!authCols.has(sensitive), sensitive);
 });
 
 test("042: anon fora de app (F9); resolução pública via app_server", async () => {

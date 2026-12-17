@@ -348,7 +348,7 @@ test("campos novos da ficha/variação com checks e imutabilidade", async () => 
   const v = await db.queryAs(
     ownerA,
     `select water_cost, water_liters, loss_pct, labor_rate
-     from public.recipe_versions where id=$1`,
+     from public.recipe_versions_operational where id=$1`,
     [versionA],
   );
   assert.equal(Number(v.rows[0].water_cost), 0);

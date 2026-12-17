@@ -811,7 +811,7 @@ test("isolamento entre lojas, anon sem cupom/pedido e papéis do cupom",
     assert.equal(JSON.stringify(viewerList).includes("BEM10"),
       false);
     assert.equal((await db.queryAs(viewerA,
-      `select * from public.storefront_coupons
+      `select * from public.storefront_coupons_operational
        where company_id=$1`, [A])).rows.length, 0);
     await assert.rejects(saveStorefrontCoupon(db, member, {
       code: "MEMBER10", couponType: "percentual", value: 10 }),

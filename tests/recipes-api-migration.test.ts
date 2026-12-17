@@ -157,7 +157,8 @@ test("foto da ficha: inválida recusada, PNG válido aceito e servido", async ()
     { params: Promise.resolve({ id: recipeId }) });
   assert.equal(ok.status, 201);
   const img = await ok.json();
-  assert.ok(img.storage_path.includes("/receitas/"));
+  assert.equal(img.storage_path, undefined); // 2.7: caminho interno não sai no shape
+  assert.ok(img.id);
 
   const served = await GETimage(req("http://local/api"), { params: Promise.resolve({ id: img.id }) });
   assert.equal(served.status, 200);

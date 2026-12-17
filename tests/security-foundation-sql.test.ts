@@ -385,10 +385,12 @@ test("loja escopada: empresa A não lê/escreve B nem altera governança/Pix/fin
         `select id from public.customers where id=$1`,
         [customerB]);
       assert.equal(other.rows.length, 0);
-      const updOther = await tx.query(
+      // 2.7: loja só atualiza consentimento (grant de coluna);
+      // nome nem na própria empresa — permission denied.
+      await rejectsInTx(tx,
         `update public.customers set name='Invadido'
-          where id=$1 returning id`, [customerB]);
-      assert.equal(updOther.rows.length, 0);
+          where id=$1 returning id`, [customerB],
+        /permission denied/);
       await rejectsInTx(tx,
         `insert into public.customers(company_id,name)
          values ($1,'Invasor')`, [B], /row-level security/);

@@ -568,7 +568,9 @@ test("limpeza idempotente de janelas e cotações vencidas",
          window_seconds, event_count)
        values ($1,'cotacao','ip',$2,$3,3600,5)`,
       [A, ipHashOf("198.51.100.1"),
-        new Date(NOW.getTime() - 3 * 24 * 3600_000).toISOString()]);
+        // 2.7: DELETE da loja só de janela vencida pelo relógio
+        // do banco (antiabuso); fixture usa o relógio real.
+        new Date(Date.now() - 3 * 24 * 3600_000).toISOString()]);
     const q = await createStorefrontQuote(db, SLUG, {
       items: [{ variantId: ids.vBolo, quantity: 1 }],
       fulfillment: "retirada", windowStartAt: WINDOW,

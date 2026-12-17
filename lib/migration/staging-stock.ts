@@ -175,7 +175,7 @@ export async function migrateStagingStock(
         // Item já movimentado não recebe abertura por cima: a
         // conferência é manual (inventário/ajuste auditado).
         const movements = Number((await tx.query(
-          `select count(*) as total from public.stock_movement_lines
+          `select count(*) as total from public.stock_movement_lines_operational
            where company_id = $1 and stock_item_id = $2`,
           [ctx.companyId, staging.stock_item_id])).rows[0]?.total ?? 0);
         if (movements > 0 && stockQty.isPositive()) {

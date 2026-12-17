@@ -50,7 +50,8 @@ test("API valida entrada e cria categoria/produto com busca e paginação", asyn
   const okImg = await POSTimg(new Request("http://local/api", { method: "POST", headers: { origin: "http://local" }, body: okForm }), { params: Promise.resolve({ id: prod.id }) });
   assert.equal(okImg.status, 201);
   const img = await okImg.json();
-  assert.ok(img.storage_path.startsWith("11111111-1111-4111-8111-111111111111/produtos/"));
+  assert.equal(img.storage_path, undefined); // 2.7: caminho interno não sai no shape
+  assert.ok(img.id);
 });
 
 test("migração assistida: contagens conferem e exemplo não vira dado real", async () => {

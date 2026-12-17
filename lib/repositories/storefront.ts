@@ -94,11 +94,11 @@ async function adminTx<T>(
 async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
   const perms = storefrontPermissions(role);
   const settingsRow = (await tx.query(
-    `select * from public.storefront_settings where company_id=$1`,
+    `select * from public.storefront_settings_operational where company_id=$1`,
     [ctx.companyId])).rows[0] as any;
   const salesSettings = (await tx.query(
     `select timezone, default_delivery_fee
-       from public.company_sales_settings where company_id=$1`,
+       from public.company_sales_settings_operational where company_id=$1`,
     [ctx.companyId])).rows[0] as any;
   const capacityRow = (await tx.query(
     `select daily_capacity_minutes
@@ -193,7 +193,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
       allowsDelivery: r.allows_delivery, isActive: r.is_active }));
 
   const exceptions = (await tx.query(
-    `select * from public.storefront_calendar_exceptions
+    `select * from public.storefront_calendar_exceptions_operational
       where company_id=$1 and deleted_at is null
       order by exception_date`, [ctx.companyId])).rows
     .map((r: any) => ({ id: r.id,
@@ -244,7 +244,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
     `select o.*, lv.name as linked_variant_name,
             lp.name as linked_product_name
        from public.storefront_addon_options o
-       left join public.product_variants lv
+       left join public.product_variants_operational lv
          on lv.company_id=o.company_id
         and lv.id=o.linked_variant_id
        left join public.products lp
@@ -296,7 +296,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
             sp.sort_order as sp_sort, sp.display_title,
             sp.display_description, sp.min_qty, sp.max_qty,
             sp.lead_time_hours_override, sp.legacy_intent,
-            (select count(*)::int from public.product_images i
+            (select count(*)::int from public.product_images_operational i
               where i.company_id=p.company_id
                 and i.product_id=p.id and i.deleted_at is null)
               as image_count
@@ -346,7 +346,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
             coalesce((select sum(greatest(
                         b.qty_on_hand - b.qty_reserved, 0))
                        from public.stock_items si
-                       join public.stock_lots lot
+                       join public.stock_lots_operational lot
                          on lot.company_id=si.company_id
                         and lot.stock_item_id=si.id
                         and lot.status='ativo'
@@ -372,7 +372,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
                        and r.id=pvr.recipe_id
                        and r.status='ativa'
                        and r.deleted_at is null
-                      join public.recipe_versions rv
+                      join public.recipe_versions_operational rv
                         on rv.company_id=pvr.company_id
                        and rv.recipe_id=pvr.recipe_id
                        and rv.status='publicada'
@@ -384,7 +384,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
               as has_published_recipe,
             exists (select 1
                       from public.product_variant_recipes pvr
-                      join public.recipe_versions rv
+                      join public.recipe_versions_operational rv
                         on rv.company_id=pvr.company_id
                        and rv.recipe_id=pvr.recipe_id
                        and rv.status='publicada'
@@ -395,7 +395,7 @@ async function loadAdminTx(tx: Tx, ctx: Ctx, role: string) {
                        and pvr.product_variant_id=v.id
                        and pvr.deleted_at is null)
               as recipe_prep_known
-       from public.product_variants v
+       from public.product_variants_operational v
        left join public.flavors f
          on f.company_id=v.company_id and f.id=v.flavor_id
        left join public.storefront_variants sv
@@ -587,7 +587,7 @@ export async function saveStorefrontSettings(
   const input = parseOrThrow(storefrontSettingsSchema, rawInput);
   return adminTx(db, ctx, async (tx, role) => {
     const current = (await tx.query(
-      `select * from public.storefront_settings where company_id=$1`,
+      `select * from public.storefront_settings_operational where company_id=$1`,
       [ctx.companyId])).rows[0] as any;
     const priv = (await tx.query(
       `select * from public.storefront_private_settings
@@ -744,33 +744,33 @@ export async function saveStorefrontSettings(
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
                $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
        on conflict (company_id) do update set
-         slug=excluded.slug, is_enabled=excluded.is_enabled,
-         display_name=excluded.display_name,
-         description=excluded.description,
-         primary_color=excluded.primary_color,
-         background_color=excluded.background_color,
-         whatsapp=excluded.whatsapp, instagram=excluded.instagram,
-         pickup_address=excluded.pickup_address,
-         min_lead_time_hours=excluded.min_lead_time_hours,
-         booking_horizon_days=excluded.booking_horizon_days,
-         slot_interval_minutes=excluded.slot_interval_minutes,
-         max_orders_per_slot=excluded.max_orders_per_slot,
+         slug=$2, is_enabled=$3,
+         display_name=$4,
+         description=$5,
+         primary_color=$6,
+         background_color=$7,
+         whatsapp=$8, instagram=$9,
+         pickup_address=$10,
+         min_lead_time_hours=$11,
+         booking_horizon_days=$12,
+         slot_interval_minutes=$13,
+         max_orders_per_slot=$14,
          deposit_payment_deadline_minutes=
-           excluded.deposit_payment_deadline_minutes,
-         accepts_pickup=excluded.accepts_pickup,
-         accepts_delivery=excluded.accepts_delivery,
-         accepts_pay_on_pickup=excluded.accepts_pay_on_pickup,
-         accepts_pay_on_delivery=excluded.accepts_pay_on_delivery,
+           $15,
+         accepts_pickup=$16,
+         accepts_delivery=$17,
+         accepts_pay_on_pickup=$18,
+         accepts_pay_on_delivery=$19,
          accept_made_to_order_without_capacity=
-           excluded.accept_made_to_order_without_capacity,
+           $20,
          show_low_stock=excluded.show_low_stock,
          low_stock_threshold=excluded.low_stock_threshold,
-         reviews_enabled=excluded.reviews_enabled,
+         reviews_enabled=$23,
          review_moderation_required=
-           excluded.review_moderation_required,
-         terms_text=excluded.terms_text,
-         cancellation_policy_text=excluded.cancellation_policy_text,
-         updated_by=excluded.updated_by`,
+           $24,
+         terms_text=$25,
+         cancellation_policy_text=$26,
+         updated_by=$27`,
       [ctx.companyId, merged.slug, merged.isEnabled,
         merged.displayName, merged.description, merged.primaryColor,
         merged.backgroundColor, merged.whatsapp, merged.instagram,
@@ -904,7 +904,7 @@ export async function saveStorefrontException(
            allows_pickup=$7, allows_delivery=$8, max_orders=$9,
            public_message=$10, internal_reason=$11, is_active=$12
           where company_id=$1 and id=$2 and deleted_at is null
-          returning *`,
+          returning id`,
         [ctx.companyId, id, input.exceptionDate, input.kind,
           opensAt, closesAt, input.allowsPickup,
           input.allowsDelivery, input.maxOrders ?? null,
@@ -917,7 +917,7 @@ export async function saveStorefrontException(
            company_id, exception_date, kind, opens_at, closes_at,
            allows_pickup, allows_delivery, max_orders,
            public_message, internal_reason, is_active)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`,
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
         [ctx.companyId, input.exceptionDate, input.kind, opensAt,
           closesAt, input.allowsPickup, input.allowsDelivery,
           input.maxOrders ?? null, input.publicMessage ?? null,
@@ -1044,7 +1044,7 @@ export async function saveStorefrontProductPublication(
     if (!product) throw new ApiError(404, "nao_encontrado");
     if (input.isPublished) {
       const settings = (await tx.query(
-        `select is_enabled from public.storefront_settings
+        `select is_enabled from public.storefront_settings_operational
           where company_id=$1`, [ctx.companyId])).rows[0] as any;
       const issues = productPublicationIssues({
         storeEnabled: Boolean(settings?.is_enabled),
@@ -1244,7 +1244,7 @@ export async function saveStorefrontAddonOption(
     if (!group) throw new ApiError(404, "nao_encontrado");
     if (input.linkedVariantId) {
       const linked = (await tx.query(
-        `select id from public.product_variants
+        `select id from public.product_variants_operational
           where company_id=$1 and id=$2 and deleted_at is null`,
         [ctx.companyId, input.linkedVariantId])).rows[0];
       if (!linked)

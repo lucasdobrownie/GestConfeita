@@ -146,7 +146,7 @@ test("configurações: padrão sem gravar, só admin altera, auditado", async ()
   // Empresa B continua no padrão (isolamento).
   assert.equal((await getSalesSettings(db, ctxB)).isDefault, true);
   const direct = await db.queryAs(ownerB,
-    `select * from public.company_sales_settings where company_id=$1`, [A]);
+    `select * from public.company_sales_settings_operational where company_id=$1`, [A]);
   assert.equal(direct.rows.length, 0);
   const auditRows = await db.adminQuery(
     `select summary from public.audit_logs
@@ -350,7 +350,7 @@ test("RLS: empresa B não lê, escreve nem liga contato no cliente de A", async 
   await assert.rejects(getCustomer(db, ctxB, maria.id),
     (e: any) => e.code === "nao_encontrado");
   const direct = await db.queryAs(ownerB,
-    `select * from public.customers where id=$1`, [maria.id]);
+    `select * from public.customers_operational where id=$1`, [maria.id]);
   assert.equal(direct.rows.length, 0);
   const upd = await db.queryAs(ownerB,
     `update public.customers set name='invadido' where id=$1 returning id`,

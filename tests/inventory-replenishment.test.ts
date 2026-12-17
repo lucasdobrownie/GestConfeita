@@ -557,7 +557,7 @@ test("RLS: empresa B não lê inventário de A; papéis no inventário", async (
     `select * from public.inventory_counts where id=$1`, [countId]);
   assert.equal(direct.rows.length, 0);
   const lines = await db.queryAs(ownerB,
-    `select * from public.inventory_count_lines
+    `select * from public.inventory_count_lines_operational
      where inventory_count_id=$1`, [countId]);
   assert.equal(lines.rows.length, 0);
   // Viewer não cria sessão.

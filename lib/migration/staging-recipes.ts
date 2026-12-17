@@ -206,7 +206,7 @@ export async function migrateStagingRecipes(
         let variantLink: RecipeInput["variantLink"] = undefined;
         if (staging.product_id) {
           const variant = (await tx.query(
-            `select v.id from public.product_variants v
+            `select v.id from public.product_variants_operational v
              where v.company_id=$1 and v.product_id=$2 and v.deleted_at is null
              order by v.sort_order, v.created_at limit 1`,
             [ctx.companyId, staging.product_id])).rows[0] as any;
