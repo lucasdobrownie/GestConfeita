@@ -39,3 +39,17 @@ variável de ambiente/fluxo seguro — nunca chat, nunca Git.
 Cada item provado ou defeito corrigido por migration incremental e
 reprovado. Sem isso, beta só com dado sintético. Ao fim, apagar o
 projeto descartável ou mantê-lo rotulado sem dado real.
+
+## Preparação segura (antes de autorizar a execução)
+- Projeto descartável autorizado: `GestConfeita-Descarte`, ref
+  `nvuqamxkdhytfybmuhfo`, sa-east-1. Oficial nunca é alvo.
+- Segredos só em arquivo local não versionado (`.env.local`,
+  coberto pelo `.gitignore`) ou no ambiente do operador; nunca
+  chat, nunca Git. Variáveis e procedimento no relatório
+  `gestconfeita-etapa4-1-preparacao-segura-descartavel.md`.
+- `GESTCONFEITA_EXPECTED_SUPABASE_REF` declarado com o ref do
+  descartável: migrador, inventário e storage CLIs recusam
+  antes de conectar qualquer outro ref — e o oficial sempre,
+  mesmo declarado (`scripts/supabase-target-guard.mjs`).
+- Nada executa sem autorização posterior expressa: inventário,
+  dry-run e migração são comandos separados, nessa ordem.

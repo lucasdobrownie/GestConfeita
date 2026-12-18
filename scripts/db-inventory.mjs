@@ -35,6 +35,7 @@
 
 import pg from "pg";
 import { pathToFileURL } from "node:url";
+import { assertSupabaseTarget } from "./supabase-target-guard.mjs";
 
 export const APP_ROLES = [
   "anon",
@@ -1260,6 +1261,37 @@ async function main() {
     console.error(
       "RECUSADO: defina MIGRATION_DATABASE_URL (preferencial, conexão " +
         "direta/session) ou DATABASE_URL. A URL nunca é impressa.",
+    );
+    process.exit(2);
+  }
+  // 4.1: mesmo alvo conferido pelo Project Ref do migrador,
+  // antes de conectar (oficial sempre recusado; TLS exigido
+  // em alvo remoto, como no migrador).
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    console.error("RECUSADO: URL de inventário inválida.");
+    process.exit(2);
+  }
+  try {
+    assertSupabaseTarget(parsed, process.env);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  const host = (parsed.hostname || "").toLowerCase();
+  const isLocal =
+    host === "" || host === "localhost" || host === "127.0.0.1" ||
+    host === "::1" || host.endsWith(".localhost");
+  const sslmode = parsed.searchParams.get("sslmode") || "";
+  if (
+    !isLocal &&
+    !["require", "verify-ca", "verify-full"].includes(sslmode)
+  ) {
+    console.error(
+      "RECUSADO: alvo remoto sem sslmode=require/verify-*: " +
+        "inventário não conecta sem TLS.",
     );
     process.exit(2);
   }

@@ -16,6 +16,7 @@ import {
   type BucketStore, type ExpectedFile, type InventoryProblem,
   type InventoryRow, type QuarantineRef,
 } from "../lib/storage/migration";
+import { assertSupabaseTarget } from "./supabase-target-guard.mjs";
 
 export interface CliOptions {
   diskRoot: string;
@@ -154,6 +155,8 @@ export async function loadInventoryDatabase(
   try { parsed = new URL(url); } catch {
     throw new Error("GestConfeita: MIGRATION_DATABASE_URL inválida.");
   }
+  // 4.1: alvo conferido pelo Project Ref antes de conectar.
+  assertSupabaseTarget(parsed, env);
   if (parsed.port === "6543") {
     throw new Error(
       "GestConfeita: pooler em modo transação (6543) recusado; " +
@@ -273,7 +276,11 @@ export function buildStore(
       "(diretorio:<caminho> ou provedor).");
   }
   if (spec === "provedor") {
-    return new ProviderBucketStore(providerStoreConfigFromEnv(env));
+    const config = providerStoreConfigFromEnv(env);
+    // 4.1: URL do provedor conferida pelo Project Ref antes de
+    // qualquer chamada (oficial sempre recusado).
+    assertSupabaseTarget(new URL(config.url), env);
+    return new ProviderBucketStore(config);
   }
   if (spec.startsWith("diretorio:")) {
     const root = resolve(spec.slice("diretorio:".length));

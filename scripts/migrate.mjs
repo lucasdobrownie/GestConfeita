@@ -56,6 +56,7 @@ import {
   formatGate,
   formatInventory,
 } from "./db-inventory.mjs";
+import { assertSupabaseTarget } from "./supabase-target-guard.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const HISTORY_SCHEMA = "gestconfeita";
@@ -277,6 +278,9 @@ export function resolveTarget(env = process.env) {
         "Use a URL direta do migrador.",
     );
   }
+  // 4.1: alvo Supabase identificado pelo Project Ref antes de
+  // conectar; oficial sempre recusado, ref divergente também.
+  assertSupabaseTarget(parsed, env);
   const host = (parsed.hostname || "").toLowerCase();
   const isLocal =
     host === "" ||
