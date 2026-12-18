@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db/client";
 import { assertSameOrigin } from "@/lib/auth/csrf";
-import { clientIp, handleError, json } from "@/lib/api-helpers";
+import { assertLegacyMultipartAllowed, clientIp, handleError, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import { uploadStorefrontProof }
   from "@/lib/repositories/storefront-orders";
@@ -13,6 +13,7 @@ export async function POST(req: Request,
   try {
     assertSameOrigin(req);
     const { slug, token } = await params;
+    assertLegacyMultipartAllowed(req, 10 * 1024 * 1024);
     const form = await req.formData();
     const file = form.get("file");
     const idempotencyKey = form.get("idempotencyKey");

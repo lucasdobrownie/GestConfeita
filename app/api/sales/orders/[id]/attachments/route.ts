@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db/client";
 import { requireCompanyContext } from "@/lib/auth/company-context";
-import { handleError, isUuid, json } from "@/lib/api-helpers";
+import { assertLegacyMultipartAllowed, handleError, isUuid, json } from "@/lib/api-helpers";
 import { ApiError, parseOrThrow, salesAttachmentMetaSchema } from "@/lib/validation";
 import { getSalesOrder } from "@/lib/repositories/sales";
 import { addSalesAttachment } from "@/lib/repositories/sales-payments";
@@ -24,6 +24,7 @@ export async function POST(
   try {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(400, "id_invalido");
+    assertLegacyMultipartAllowed(req, 10 * 1024 * 1024);
     const form = await req.formData();
     const file = form.get("file");
     if (!(file instanceof File)) {

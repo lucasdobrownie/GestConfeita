@@ -1,6 +1,8 @@
 import { getDb } from "@/lib/db/client";
 import { requireCompanyContext } from "@/lib/auth/company-context";
-import { body, handleError, isUuid, json } from "@/lib/api-helpers";
+import {
+  assertLegacyMultipartAllowed, body, handleError, isUuid, json,
+} from "@/lib/api-helpers";
 import {
   ApiError, parseOrThrow, salesPaymentSchema,
 } from "@/lib/validation";
@@ -31,6 +33,7 @@ export async function POST(
     let data: unknown;
     let proof: ProofFile | null = null;
     if (contentType.includes("multipart/form-data")) {
+      assertLegacyMultipartAllowed(req, 10 * 1024 * 1024);
       const form = await req.formData();
       const raw = form.get("data");
       if (typeof raw !== "string") {

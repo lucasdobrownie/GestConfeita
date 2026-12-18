@@ -59,6 +59,7 @@ export function validateStorageConfig(
 ): StorageConfig {
   for (const key of [
     "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY",
+    "SUPABASE_SECRET_KEY",
     "SERVICE_ROLE_KEY",
   ]) {
     if (env[key]) {

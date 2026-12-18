@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db/client";
 import { requireCompanyContext } from "@/lib/auth/company-context";
-import { handleError, json } from "@/lib/api-helpers";
+import { assertLegacyMultipartAllowed, handleError, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import {
   removeStorefrontLogo, uploadStorefrontLogo,
@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 // Logo da loja (owner/admin): upload validado por conteúdo.
 export async function POST(req: Request) {
   try {
+    assertLegacyMultipartAllowed(req, 5 * 1024 * 1024);
     const form = await req.formData();
     const file = form.get("file");
     if (!(file instanceof File) || file.size === 0)

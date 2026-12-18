@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ApiError, paginationSchema, parseOrThrow } from "@/lib/validation";
+import { validateStorageConfig } from "@/lib/storage/config";
 export function json(data: unknown, status = 200) { return NextResponse.json(data, { status }); }
 export function handleError(e: unknown) {
   if (e instanceof ApiError) return NextResponse.json(
@@ -8,6 +9,27 @@ export function handleError(e: unknown) {
   console.error(e);
   return NextResponse.json({ error: "erro_interno", message: "Erro interno. Tente novamente." }, { status: 500 });
 }
+/**
+ * Prova final 3.8: rotas multipart legadas (bytes pela função)
+ * só existem em development/test. No provedor, recusam ANTES de
+ * ler o corpo, com erro claro apontando o upload via quarentena
+ * — nunca 500 opaco nem fallback para disco. Em dev/test, teto
+ * de content-length antes de formData() (arquivo + margem).
+ */
+export function assertLegacyMultipartAllowed(
+  req: Request, maxFileBytes: number,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (validateStorageConfig(env).kind === "provedor")
+    throw new ApiError(410, "upload_multipart_legado",
+      "Envio de arquivo por esta rota não é aceito neste ambiente; " +
+      "use o upload via quarentena.");
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxFileBytes + 64 * 1024)
+    throw new ApiError(413, "payload_muito_grande",
+      "Arquivo grande demais para esta rota.");
+}
+
 export function paging(req: Request) {
   const u = new URL(req.url);
   return { ...parseOrThrow(paginationSchema, { q: u.searchParams.get("q") ?? "", page: u.searchParams.get("page") ?? 1, pageSize: u.searchParams.get("pageSize") ?? 20 }), params: u.searchParams };

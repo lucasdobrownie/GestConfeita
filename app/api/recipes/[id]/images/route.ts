@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db/client";
 import { requireCompanyContext } from "@/lib/auth/company-context";
-import { handleError, json } from "@/lib/api-helpers";
+import { assertLegacyMultipartAllowed, handleError, json } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/validation";
 import { addRecipeImage } from "@/lib/repositories/recipes";
 import { saveRecipeImageFile, validateImage } from "@/lib/storage/local";
@@ -9,6 +9,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const ctx = await requireCompanyContext(req);
+    assertLegacyMultipartAllowed(req, 5 * 1024 * 1024);
     const form = await req.formData();
     const file = form.get("file");
     if (!(file instanceof File)) throw new ApiError(400, "foto_ausente", "Envie uma foto.");

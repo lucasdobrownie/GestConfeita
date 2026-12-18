@@ -498,6 +498,29 @@ grant execute on function app.is_public_storefront_object(text)
   to anon, authenticated;
 
 
+
+-- Criar política que referencia helper app.* exige USAGE +
+-- EXECUTE para quem cria (migrador): concessão mínima sob
+-- app_owner (dono do schema), revogada ao final — mesmo
+-- desenho da 051. Prova final 3.8 em PG real: conceder após
+-- reset role abortava a migration inteira (migrador sem
+-- ownership em app) e o head ficava 52; PGlite mascarava.
+-- O predicado de bucket é inline (nomes públicos dos dois
+-- conjuntos) para anon não precisar executar
+-- storage_bucket_kind — única função anon segue o helper
+-- booleano da vitrine, além de owner_public_scope (049).
+do $$
+begin
+  if session_user <> 'app_owner' then
+    execute format('grant usage on schema app to %I',
+                   session_user);
+    execute format(
+      'grant execute on function '
+      'app.is_public_storefront_object(text) to %I',
+      session_user);
+  end if;
+end $$;
+
 reset role;
 
 do $$
@@ -536,37 +559,30 @@ begin
       v_missing using errcode = '42P01';
   end if;
 
-  -- Criar política referenciando helper app.* exige USAGE +
-  -- EXECUTE para quem cria (migrador), como na 051;
-  -- concessão mínima revogada ao final.
-  if session_user <> 'app_owner' then
-    execute format('grant usage on schema app to %I',
-                   session_user);
-    execute format(
-      'grant execute on function '
-      'app.storage_bucket_kind(text), '
-      'app.is_public_storefront_object(text) to %I',
-      session_user);
-  end if;
-
   execute 'drop policy if exists gestconfeita_vitrine_select '
           'on storage.objects';
   execute $pol$
     create policy gestconfeita_vitrine_select
       on storage.objects for select to anon
       using (
-        app.storage_bucket_kind(bucket_id) = 'midia-privada'
+        bucket_id in ('company-media-private',
+                      'preview-company-media-private')
         and split_part(name, '/', 2) = 'produtos'
         and app.is_public_storefront_object(name))
   $pol$;
+end $$;
 
+-- Revoga a concessão temporária do migrador (acima).
+set role app_owner;
+do $$
+begin
   if session_user <> 'app_owner' then
     execute format(
       'revoke execute on function '
-      'app.storage_bucket_kind(text), '
       'app.is_public_storefront_object(text) from %I',
       session_user);
     execute format('revoke usage on schema app from %I',
                    session_user);
   end if;
 end $$;
+reset role;

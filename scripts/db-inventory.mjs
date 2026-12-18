@@ -1131,7 +1131,8 @@ export function evaluateGate(inv) {
             "só de foto publicada de loja ligada)");
       }
       const expr = `${pol.qual ?? ""} ${pol.with_check ?? ""}`;
-      if (!/storage_company_id|storage_bucket_kind/.test(expr)) {
+      if (!/storage_company_id|storage_bucket_kind/.test(expr)
+          && pol.name !== "gestconfeita_vitrine_select") {
         failures.push(
           `política ${pol.name} sem escopo de empresa/bucket ` +
             "do desenho (051: nunca só por bucket_id)");
