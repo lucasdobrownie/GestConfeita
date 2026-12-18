@@ -30,6 +30,29 @@ schemas = []
 extra_search_path = []
 max_rows = 0
 
-# Auth (2.6) e Storage (Etapa 3) não são configurados aqui:
-# nenhuma seção deles nesta rodada, para não declarar estado
-# que ainda não foi decidido nem provado.
+# Auth (2.6) não é configurado aqui. Storage (Etapa 3,
+# subetapa 3.3): os três buckets do desenho versionados
+# abaixo — declaração para ambiente local/descartável do
+# provedor, NÃO aplicada ao oficial. A criação real é pela
+# migration 051 (com gate de catálogo); preview usa os
+# mesmos buckets com prefixo preview- no nome real
+# (GESTCONFEITA_STORAGE_BUCKET_PREFIX=preview- no
+# migrador), projeto separado do de produção.
+[storage]
+enabled = true
+file_size_limit = "10MiB"
+
+[storage.buckets.storefront-public]
+public = true
+file_size_limit = "5MiB"
+allowed_mime_types = ["image/jpeg", "image/png", "image/webp"]
+
+[storage.buckets.company-media-private]
+public = false
+file_size_limit = "5MiB"
+allowed_mime_types = ["image/jpeg", "image/png", "image/webp"]
+
+[storage.buckets.company-attachments-private]
+public = false
+file_size_limit = "10MiB"
+allowed_mime_types = ["image/jpeg", "image/png", "image/webp", "application/pdf"]

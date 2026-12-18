@@ -67,6 +67,30 @@ export const FORCE_RLS_EXCEPTIONS = [
 
 const DESTRUCTIVE = ["TRUNCATE", "REFERENCES", "TRIGGER"];
 
+// 3.3 (050/051): buckets e políticas de arquivo. Conjunto
+// coerente é canônico (produção) OU preview- (preview),
+// nunca os dois nem meio conjunto; política fora da lista,
+// anon, UPDATE/upsert ou SELECT só por bucket reprova.
+export const STORAGE_BUCKETS = [
+  { id: "storefront-public", public: true, limit: 5242880,
+    mimes: ["image/jpeg", "image/png", "image/webp"] },
+  { id: "company-media-private", public: false, limit: 5242880,
+    mimes: ["image/jpeg", "image/png", "image/webp"] },
+  { id: "company-attachments-private", public: false,
+    limit: 10485760,
+    mimes: ["image/jpeg", "image/png", "image/webp",
+            "application/pdf"] },
+];
+export const STORAGE_POLICIES = [
+  "gestconfeita_media_select", "gestconfeita_media_insert",
+  "gestconfeita_media_delete",
+  "gestconfeita_attachments_select",
+  "gestconfeita_attachments_insert",
+  "gestconfeita_attachments_delete",
+  "gestconfeita_logo_select", "gestconfeita_logo_insert",
+  "gestconfeita_logo_delete",
+];
+
 // Lista fechada A1 (migration 045): colunas sensíveis das 37
 // tabelas mistas. authenticated NÃO pode ter SELECT nelas na
 // base — leitura só pela view *_operational mascarada ou por
@@ -614,6 +638,38 @@ export async function collectInventory(client) {
      order by 1`,
   );
 
+  // 3.3 (051): fotografia do schema storage quando existe.
+  // Ausente = dev/test sem provedor (warning na trava, nunca
+  // sucesso silencioso); presente = buckets/políticas do
+  // desenho conferidos na trava.
+  const storagePresent = (await one(
+    `select exists (select 1 from pg_namespace
+                    where nspname = 'storage') as present`,
+  )).present;
+  let storage = { present: storagePresent, buckets: [],
+                  policies: [] };
+  if (storagePresent
+      && (await one(`select to_regclass('storage.buckets')
+                           is not null as ok`)).ok
+      && (await one(`select to_regclass('storage.objects')
+                           is not null as ok`)).ok) {
+    storage = {
+      present: true,
+      buckets: await q(
+        `select id, public, file_size_limit::bigint as limit,
+                allowed_mime_types as mimes
+         from storage.buckets order by id`),
+      policies: await q(
+        `select policyname as name, cmd,
+                roles::text as roles,
+                coalesce(qual, '') as qual,
+                coalesce(with_check, '') as with_check
+         from pg_policies
+         where schemaname = 'storage' and tablename = 'objects'
+         order by policyname`),
+    };
+  }
+
   return {
     settings,
     roles,
@@ -635,6 +691,7 @@ export async function collectInventory(client) {
     subetapa28: { fnExecute, counterGrants, couponLoja,
                   gucHelpers },
     forceRls,
+    storage,
     maintainChecked: maintain,
   };
 }
@@ -996,6 +1053,79 @@ export function evaluateGate(inv) {
     }
   }
 
+  // 3.3 (051): buckets/políticas de arquivo.
+  const st = inv.storage;
+  if (!st?.present) {
+    warnings.push(
+      "schema storage ausente: buckets/políticas da 051 não " +
+        "aplicados (dev/test sem provedor); em ambiente real " +
+        "do provedor a ausência é divergência a conferir");
+  } else {
+    const byId = new Map((st.buckets ?? []).map((b) => [b.id, b]));
+    const sets = ["", "preview-"].map((prefix) =>
+      STORAGE_BUCKETS.map((b) => prefix + b.id));
+    const complete = sets.filter((ids) =>
+      ids.every((id) => byId.has(id)));
+    if (complete.length !== 1) {
+      failures.push(
+        "buckets de arquivo fora do desenho (051): esperado " +
+          "exatamente um conjunto coerente (canônico ou " +
+          `preview-), encontrados: ${
+            [...byId.keys()].join(", ") || "(nenhum)"}`);
+    } else {
+      const prefix = complete[0][0].startsWith("preview-")
+        ? "preview-" : "";
+      for (const want of STORAGE_BUCKETS) {
+        const got = byId.get(prefix + want.id);
+        const mimes = [...(got.mimes ?? [])].sort();
+        if (got.public !== want.public
+            || Number(got.limit) !== want.limit
+            || JSON.stringify(mimes)
+               !== JSON.stringify([...want.mimes].sort())) {
+          failures.push(
+            `bucket ${prefix + want.id} divergente do desenho ` +
+              "(051: público/limite/MIME)");
+        }
+      }
+      for (const id of byId.keys()) {
+        if (!complete[0].includes(id)) {
+          failures.push(
+            `bucket ${id} fora do desenho (051: conjunto ` +
+              "único de três buckets)");
+        }
+      }
+    }
+    const polNames = (st.policies ?? []).map((p) => p.name);
+    for (const name of STORAGE_POLICIES) {
+      if (!polNames.includes(name)) {
+        failures.push(`política de arquivo ausente: ${name} (051)`);
+      }
+    }
+    for (const pol of st.policies ?? []) {
+      if (!STORAGE_POLICIES.includes(pol.name)) {
+        failures.push(
+          `política residual em storage.objects: ${pol.name} ` +
+            "(051: desconhecida pode liberar objeto)");
+      }
+      if (pol.cmd === "UPDATE" || pol.cmd === "ALL") {
+        failures.push(
+          `política ${pol.name} com ${pol.cmd} em ` +
+            "storage.objects (051: sem upsert)");
+      }
+      if (/anon/.test(pol.roles ?? "")) {
+        failures.push(
+          `política ${pol.name} para anon em storage.objects ` +
+            "(051: nenhuma política anon)");
+      }
+      const expr = `${pol.qual ?? ""} ${pol.with_check ?? ""}`;
+      if (!/storage_company_id|storage_bucket_kind/.test(expr)) {
+        failures.push(
+          `política ${pol.name} sem escopo de empresa/bucket ` +
+            "do desenho (051: nunca só por bucket_id)");
+      }
+    }
+  }
+
   return { failures, warnings };
 }
 
@@ -1019,6 +1149,11 @@ export function formatInventory(inv, label) {
     `  schemas: ${inv.schemas
       .map((x) => `${x.nspname} (dono ${x.owner})`)
       .join(", ")}`,
+    inv.storage?.present
+      ? `  storage: buckets=${inv.storage.buckets
+          .map((b) => b.id).join(", ") || "(nenhum)"} ` +
+        `políticas=${inv.storage.policies.length}`
+      : "  storage: schema ausente (dev/test sem provedor)",
   ];
   for (const role of APP_ROLES) {
     const eff = inv.effective[role];

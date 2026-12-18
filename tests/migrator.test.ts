@@ -28,13 +28,13 @@ function tempMigrations(files: Record<string, string>) {
   return dir;
 }
 
-test("migrador: carrega migrations reais 001-049 com checksum", () => {
+test("migrador: carrega migrations reais 001-051 com checksum", () => {
   const migrations = migrator.loadMigrations(
     join(process.cwd(), "supabase", "migrations"),
   );
-  assert.equal(migrations.length, 49);
+  assert.equal(migrations.length, 51);
   assert.equal(migrations[0].version, 1);
-  assert.equal(migrations[48].version, 49);
+  assert.equal(migrations[50].version, 51);
   for (const m of migrations) {
     assert.match(m.sha256, /^[0-9a-f]{64}$/);
     assert.equal(m.nonTransactional, false);
@@ -268,6 +268,23 @@ test("inventário: trava reprova resíduo e aprova fotografia limpa", () => {
     defaultAcl: [] as unknown[],
     definerWithoutSearchPath: [] as string[],
     historyGrants: [] as unknown[],
+    // 3.3 (051): fotografia limpa inclui os três buckets e
+    // as nove políticas do desenho.
+    storage: {
+      present: true,
+      buckets: inventory.STORAGE_BUCKETS.map((b: any) => ({
+        id: b.id, public: b.public, limit: b.limit,
+        mimes: [...b.mimes],
+      })),
+      policies: inventory.STORAGE_POLICIES.map((name: string) => ({
+        name,
+        cmd: name.endsWith("_select") ? "SELECT"
+          : name.endsWith("_insert") ? "INSERT" : "DELETE",
+        roles: "{authenticated}",
+        qual: "app.storage_bucket_kind(bucket_id) is not null",
+        with_check: "",
+      })),
+    },
   };
   const clean = inventory.evaluateGate(base);
   assert.deepEqual(clean.failures, []);

@@ -204,6 +204,13 @@ const BENIGN_NOTICE = [
   // conferido pela trava de inventário (memberships), então
   // ele não esconde privilégio de pé.
   /has already been granted membership in role/,
+  // 051: sem schema storage (dev/test sem provedor) buckets/
+  // políticas não são aplicados; o inventário declara a
+  // ausência como warning e preview/production seguem
+  // recusando operar arquivo até 3.4/3.5. Não esconde
+  // privilégio: em projeto do provedor o schema existe e
+  // o gate de catálogo da 051 aborta em divergência.
+  /^GestConfeita 051: schema storage ausente/,
 ];
 const PRIVILEGE_NOTICE =
   /não aplicados|não aplicado|sem privilégio|permission denied|insufficient privilege|no privileges|default privileges/i;
@@ -227,6 +234,17 @@ export function classifyNotice(severity, message) {
 // ----------------------------------------------------------------
 // Configuração / alvo
 // ----------------------------------------------------------------
+
+export function resolveStorageBucketPrefix(env = process.env) {
+  const prefix = env.GESTCONFEITA_STORAGE_BUCKET_PREFIX || "";
+  if (!["", "preview-"].includes(prefix)) {
+    throw new Error(
+      "GESTCONFEITA_STORAGE_BUCKET_PREFIX inválido: esperado " +
+        "vazio (produção) ou preview- (preview). Sem fallback.",
+    );
+  }
+  return prefix;
+}
 
 export function resolveTarget(env = process.env) {
   const url = env.MIGRATION_DATABASE_URL || env.DATABASE_URL || "";
@@ -451,11 +469,13 @@ async function applyOne(client, migration, notices, opts) {
                 set_config('timezone', 'UTC', true),
                 set_config('lock_timeout', $1, true),
                 set_config('statement_timeout', $2, true),
-                set_config('idle_in_transaction_session_timeout', $3, true)`,
+                set_config('idle_in_transaction_session_timeout', $3, true),
+                set_config('app.storage_bucket_prefix', $4, true)`,
         [
           `${opts.lockTimeoutMs}ms`,
           `${opts.statementTimeoutMs}ms`,
           `${opts.idleTimeoutMs}ms`,
+          opts.storageBucketPrefix || "",
         ],
       );
       await client.query(migration.sql);
@@ -507,6 +527,7 @@ export async function runMigrator({
   log = console.log,
 } = {}) {
   const target = resolveTarget(env);
+  const storageBucketPrefix = resolveStorageBucketPrefix(env);
   const migrations = loadMigrations(migrationsDir);
   const client = new pg.Client({
     connectionString: target.url,
@@ -597,7 +618,9 @@ export async function runMigrator({
           const start = notices.length;
           await client.query(
             `select set_config('search_path', 'public, pg_temp', true),
-                    set_config('timezone', 'UTC', true)`,
+                    set_config('timezone', 'UTC', true),
+                    set_config('app.storage_bucket_prefix', $1, true)`,
+            [storageBucketPrefix],
           );
           await client.query(m.sql);
           const fatal = await unverifiedFatalNotices(
@@ -646,7 +669,8 @@ export async function runMigrator({
         client,
         m,
         notices,
-        { lockTimeoutMs, statementTimeoutMs, idleTimeoutMs },
+        { lockTimeoutMs, statementTimeoutMs, idleTimeoutMs,
+          storageBucketPrefix },
       );
       applied.push(m.name);
       log(
