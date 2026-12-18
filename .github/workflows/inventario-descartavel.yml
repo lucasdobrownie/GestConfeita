@@ -1,0 +1,89 @@
+name: Inventário CLI — GestConfeita-Descarte (somente leitura)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar_ref:
+        description: "Digite o Project Ref do descartável para confirmar o alvo"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inventario-descartavel
+  cancel-in-progress: false
+
+jobs:
+  inventario:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: gestconfeita-descarte
+    env:
+      GESTCONFEITA_EXPECTED_SUPABASE_REF: nvuqamxkdhytfybmuhfo
+    steps:
+      - name: Confirmar alvo declarado
+        shell: bash
+        env:
+          CONFIRMAR_REF: ${{ inputs.confirmar_ref }}
+        run: |
+          set +x
+          if [ "$CONFIRMAR_REF" != "nvuqamxkdhytfybmuhfo" ]; then
+            echo "RECUSADO: ref confirmado diverge do descartável autorizado."
+            exit 2
+          fi
+          echo "Alvo confirmado: GestConfeita-Descarte (nvuqamxkdhytfybmuhfo)"
+
+      - name: Checkout do commit autorizado
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        shell: bash
+        run: |
+          set +x
+          npm ci --ignore-scripts
+
+      - name: Inventário somente leitura (único comando de banco)
+        shell: bash
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.GESTCONFEITA_DESCARTE_DATABASE_URL }}
+        run: |
+          set +x
+          if [ -z "$MIGRATION_DATABASE_URL" ]; then
+            echo "RECUSADO: secret de conexão ausente."
+            exit 2
+          fi
+          export HOME="$(mktemp -d)"
+          unset PGHOST PGHOSTADDR PGPORT PGUSER PGSERVICE PGSERVICEFILE \
+                PGSSLMODE PGSSL PGREQUIRESSL SSL_CERT_FILE SSL_CERT_DIR \
+                NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS || true
+          set +e
+          npm run db:inventory > inventario.log 2>&1
+          codigo=$?
+          set -e
+          cat inventario.log
+          echo "CODIGO_DE_SAIDA=$codigo"
+          if [ "$codigo" -eq 0 ]; then
+            echo "RESULTADO: TRAVA APROVADA"
+            exit 0
+          fi
+          if [ "$codigo" -eq 1 ] \
+             && grep -q "^== inventário de privilégios (standalone)$" inventario.log \
+             && grep -q "^  banco=.*server=" inventario.log \
+             && grep -q "^== trava de inventário (standalone)$" inventario.log \
+             && grep -Eq "^  TRAVA REPROVADA: [0-9]+ invariante\\(s\\) violada\\(s\\)$" inventario.log \
+             && ! grep -q "FALHA no inventário" inventario.log; then
+            echo "RESULTADO ESPERADO: fotografia completa + TRAVA REPROVADA (projeto virgem)"
+            exit 0
+          fi
+          echo "RESULTADO: FALHA (código $codigo) — recusa de segurança, falha de conexão/coleta ou erro inesperado. Interromper e reportar."
+          exit 1
