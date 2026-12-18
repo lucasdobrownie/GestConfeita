@@ -155,16 +155,16 @@ export async function loadInventoryDatabase(
   try { parsed = new URL(url); } catch {
     throw new Error("GestConfeita: MIGRATION_DATABASE_URL inválida.");
   }
-  // 4.1: alvo conferido pelo Project Ref antes de conectar.
-  assertSupabaseTarget(parsed, env);
-  if (parsed.port === "6543") {
+  // 4.1: alvo conferido pelo Project Ref do host EFETIVO
+  // antes de conectar (query vence a autoridade).
+  const target = assertSupabaseTarget(parsed, env);
+  if ((target.effectivePort || "5432") === "6543") {
     throw new Error(
       "GestConfeita: pooler em modo transação (6543) recusado; " +
       "use conexão direta/session do migrador.");
   }
-  const local = ["localhost", "127.0.0.1", "::1"]
-    .includes(parsed.hostname);
-  const sslmode = parsed.searchParams.get("sslmode");
+  const local = target.isLocal;
+  const sslmode = target.sslmode;
   if (!local && !["require", "verify-ca", "verify-full"]
     .includes(sslmode ?? "")) {
     throw new Error(

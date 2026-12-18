@@ -267,7 +267,11 @@ export function resolveTarget(env = process.env) {
   if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
     throw new Error("URL de migração fora do formato postgres://");
   }
-  const port = parsed.port || "5432";
+  // 4.1 (host efetivo): alvo conferido pelo destino que o
+  // cliente realmente usará (query vence a autoridade no
+  // pg/libpq); oficial sempre recusado, divergência também.
+  const target = assertSupabaseTarget(parsed, env);
+  const port = target.effectivePort || "5432";
   if (
     port === "6543" &&
     env.GESTCONFEITA_MIGRATE_ALLOW_POOLER !== "1"
@@ -278,17 +282,9 @@ export function resolveTarget(env = process.env) {
         "Use a URL direta do migrador.",
     );
   }
-  // 4.1: alvo Supabase identificado pelo Project Ref antes de
-  // conectar; oficial sempre recusado, ref divergente também.
-  assertSupabaseTarget(parsed, env);
-  const host = (parsed.hostname || "").toLowerCase();
-  const isLocal =
-    host === "" ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host.endsWith(".localhost");
-  const sslmode = parsed.searchParams.get("sslmode") || "";
+  const host = target.effectiveHost;
+  const isLocal = target.isLocal;
+  const sslmode = target.sslmode;
   if (
     !isLocal &&
     !["require", "verify-ca", "verify-full"].includes(sslmode) &&

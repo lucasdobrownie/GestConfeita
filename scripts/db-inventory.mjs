@@ -1274,17 +1274,16 @@ async function main() {
     console.error("RECUSADO: URL de inventário inválida.");
     process.exit(2);
   }
+  let target;
   try {
-    assertSupabaseTarget(parsed, process.env);
+    target = assertSupabaseTarget(parsed, process.env);
   } catch (err) {
     console.error(err.message);
     process.exit(2);
   }
-  const host = (parsed.hostname || "").toLowerCase();
-  const isLocal =
-    host === "" || host === "localhost" || host === "127.0.0.1" ||
-    host === "::1" || host.endsWith(".localhost");
-  const sslmode = parsed.searchParams.get("sslmode") || "";
+  // TLS sobre o host EFETIVO (query vence a autoridade).
+  const isLocal = target.isLocal;
+  const sslmode = target.sslmode;
   if (
     !isLocal &&
     !["require", "verify-ca", "verify-full"].includes(sslmode)

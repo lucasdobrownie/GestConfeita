@@ -178,12 +178,11 @@ guard_err="$(node --input-type=module -e '
 import { assertSupabaseTarget } from "./scripts/supabase-target-guard.mjs";
 try {
   const parsed = new URL(process.env.DATABASE_URL);
-  assertSupabaseTarget(parsed, process.env);
-  const host = (parsed.hostname || "").toLowerCase();
-  const isLocal = host === "" || host === "localhost" ||
-    host === "127.0.0.1" || host === "::1" ||
-    host.endsWith(".localhost");
-  const sslmode = parsed.searchParams.get("sslmode") || "";
+  // Host EFETIVO: ?host= vence a autoridade no libpq/psql;
+  // a trava valida esse destino (e recusa hostaddr/desvios).
+  const target = assertSupabaseTarget(parsed, process.env);
+  const isLocal = target.isLocal;
+  const sslmode = target.sslmode;
   if (!isLocal && !["require", "verify-ca", "verify-full"].includes(sslmode)) {
     throw new Error(
       "RECUSADO: alvo remoto sem sslmode=require/verify-*: " +
