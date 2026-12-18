@@ -1,5 +1,12 @@
 # Histórico de alterações — GestConfeita
 
+## Etapa 2, subetapa 2.10 — prova final pré-produção (17/12/2026)
+- Matriz §9.3 executada em PostgreSQL 19 real descartável (provedor simulado): segurança 48/52, concorrência/carga/restore 19/20, regressão suíte **582/582**, typecheck e build aprovados. Sem migration nova; head segue 49.
+- **Correção B-1:** inventário do migrador (`scripts/db-inventory.mjs`) não falha mais em banco novo quando `storefront_server` já existe no cluster (guarda `to_regclass` antes de `has_table_privilege` em `storefront_coupons`); reprovado em PG real (2º e 3º bancos do mesmo cluster até head 49 com trava aprovada) e `tests/migrator.test.ts` 7/7.
+- **Decisão anti-SQLi (§2.3):** endurecimento opcional **adiado com gatilhos objetivos** (Data API, query dinâmica nova, auditoria externa, achado de SQLi, job com credencial própria); resíduo intra-transação declarado, nunca "C1 fechado contra SQLi".
+- **Divergência declarada D1:** loja lê nome/contato/endereço de clientes e nome/slug de receitas da própria empresa na base (concessão da 046), divergindo do texto do plano §11.8; documento/custos/cupons/Pix negados e outra empresa = 0. Fechamento via função definer recomendado antes de dado real.
+- **Pendências de provedor/gates:** Data API negada via REST, JWT real A/B, pooler transacional, e-mails, inventário real antes/depois e restore com ferramenta do provedor seguem para projeto descartável do provedor; produção continua gate separado, não declarada pronta. Supabase oficial intocado, sem Vercel/deploy; Etapa 3 não iniciada.
+
 ## Etapa 2, subetapa 2.9 — FORCE RLS seletivo (17/12/2026)
 - Migration incremental **049** (`049_force_rls_selective.sql`), 001–048 intactas; head esperado 49. Sem Supabase oficial/deploy; subetapa 2.10 não iniciada.
 - **FORCE em 116 tabelas** com policies de dono (`app_owner`) espelhando a condição de escopo do ator da transação chamadora (membro pelas claims ou loja escopada ao slug, via helpers booleanos `app.owner_*_scope` que só devolvem booleano sobre as claims da própria transação): dentro de view/definer a linha só passa se o ator tem escopo na empresa; `app_owner` assumido sem contexto de ator não lê nem escreve dado de empresa (claims forjadas não viram identidade fora de `authenticated`/`storefront_server`). Bootstrap interno (migrador chamando definer sem papel assumido e sem claims) continua o caminho de manutenção revisado; `app_server`/`app_job` nunca o satisfazem.

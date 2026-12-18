@@ -564,8 +564,11 @@ export async function collectInventory(client) {
   const couponLoja = roleExists("storefront_server")
     ? await one(
         `select
-           has_table_privilege('storefront_server',
-             'public.storefront_coupons', 'SELECT') as coupon_select,
+           case when to_regclass('public.storefront_coupons') is null
+                then false
+                else has_table_privilege('storefront_server',
+                  'public.storefront_coupons', 'SELECT') end
+             as coupon_select,
            exists (select 1 from pg_policy p
                    join pg_class c on c.oid = p.polrelid
                    join pg_namespace n on n.oid = c.relnamespace
