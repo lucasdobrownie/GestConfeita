@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { applyMatrix } from "@/lib/repositories/permissions";
 import { validateAuthConfig } from "@/lib/auth/config";
+import { validateStorageConfig } from "@/lib/storage/config";
 
 export const DEV_COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 export const DEV_USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -197,9 +198,11 @@ export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
         "exige NODE_ENV=development|test explícito. Sem fallback.",
       );
     }
+    validateStorageConfig(env);
     return;
   }
-  // preview/production: banco real + Auth real, fail-closed.
+  // preview/production: banco real + Auth real + Storage real
+  // configurado (Etapa 3.1), fail-closed.
   validatePgConfig(env);
   const auth = validateAuthConfig(env);
   if (auth.kind !== "supabase") {
@@ -207,6 +210,7 @@ export function assertEnvironmentAllowed(env: NodeJS.ProcessEnv = process.env) {
       `GestConfeita: modo ${mode} sem Auth real configurado — ` +
       "sem fallback para identidade de desenvolvimento.");
   }
+  validateStorageConfig(env);
 }
 
 export type QueryResult<T = Record<string, unknown>> = { rows: T[] };

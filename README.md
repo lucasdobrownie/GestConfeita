@@ -14,6 +14,10 @@ Sistema de gestão para confeitaria em desenvolvimento por fases. **Fase 1: prod
 >
 > ⚠️ Não publique esta versão. A 1.0.0 fecha o **núcleo operacional (10/10 fases)**, não o produto comercial: com o adaptador PostgreSQL real ainda atrás da trava (Etapa 2), o servidor recusa iniciar/usar o banco fora de desenvolvimento/teste explícitos (`NODE_ENV` ausente/vazio, `production`, `staging` ou qualquer valor que não seja `development`/`test`) — `AUTH_PROVIDER=supabase`/`DATABASE_URL` não liberam nem geram fallback para o PGlite, exclusivo de desenvolvimento/testes — e o desenvolvimento escuta só em `127.0.0.1`. A loja da Fase 9 funciona só neste ambiente privado: sem domínio, sem gateway de pagamento e sem conta de cliente — Pix é manual e confirmado pela equipe. O assistente da Fase 10 nasce desligado e sem provedor real/chave: nenhum gasto, nenhuma chamada externa.
 
+## Arquivos e armazenamento (Etapa 3, subetapa 3.1)
+
+Interface única de arquivos (`lib/storage/`): adaptador local de disco **só em development/test explícitos**, adaptador do provedor atrás da interface em preview/production e adaptador falso rotulado só para testes. Configuração fail-closed por modo (`lib/storage/config.ts`, ligada à trava de inicialização): preview/production exigem URL + chave pública + os três buckets nomeados por ambiente (`GESTCONFEITA_STORAGE_BUCKET_PUBLIC` só logo, `..._MEDIA` fotos privadas, `..._ATTACHMENTS` anexos privados; bucket de preview leva "preview" no nome) e recusam variável de disco, bucket único legado e chave service_role — sem fallback silencioso para `storage-dev`. Validação por conteúdo comum às famílias (`lib/storage/validate.ts`), limites preservados (foto/logo 5 MB JPG/PNG/WebP; anexo/comprovante 10 MB + PDF). Bucket real, políticas, upload via quarentena e URL assinada são as subetapas 3.2–3.5; até lá o adaptador do provedor recusa operar explicitamente. Resíduo D1 da Etapa 2 aceito formalmente pelo usuário em 2026-12-17, sem ampliar a leitura da loja.
+
 ## Como rodar
 
 Requer Node.js ≥ 22.5.

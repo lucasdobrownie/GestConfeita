@@ -113,11 +113,14 @@ test("production com banco válido mas sem Auth real recusa, sem fallback", () =
   );
 });
 
-test("production com banco + Auth configurados passa na trava (2.6)", () => {
+test("production com banco + Auth + Storage configurados passa na trava (2.6/3.1)", () => {
   assert.doesNotThrow(() => assertEnvironmentAllowed(env({
     ...VALID_REMOTE,
     NEXT_PUBLIC_SUPABASE_URL: "https://exemplo.supabase.co",
     NEXT_PUBLIC_SUPABASE_ANON_KEY: "chave-publica-de-teste",
+    GESTCONFEITA_STORAGE_BUCKET_PUBLIC: "storefront-public",
+    GESTCONFEITA_STORAGE_BUCKET_MEDIA: "company-media-private",
+    GESTCONFEITA_STORAGE_BUCKET_ATTACHMENTS: "company-attachments-private",
   })));
 });
 
