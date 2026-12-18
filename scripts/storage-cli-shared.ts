@@ -25,6 +25,17 @@ export interface CliOptions {
   destination: string | null;
   reportPath: string | null;
   execute: boolean;
+  /** 3.7: confirmações de órfão do operador (JSON). */
+  confirmationsJson: string | null;
+  /** 3.7: registro de auditoria da purga (JSONL, append). */
+  auditPath: string | null;
+  /** 3.7: operador identificado da purga executada. */
+  operator: string | null;
+  /** 3.7: manifesto de backup (restauração). */
+  manifestJson: string | null;
+  /** 3.7: origem da restauração (diretorio:<caminho>|provedor). */
+  source: string | null;
+  includeDeleted: boolean;
 }
 
 export function parseArgs(argv: string[]): CliOptions {
@@ -37,6 +48,12 @@ export function parseArgs(argv: string[]): CliOptions {
     destination: null,
     reportPath: null,
     execute: false,
+    confirmationsJson: null,
+    auditPath: null,
+    operator: null,
+    manifestJson: null,
+    source: null,
+    includeDeleted: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -53,6 +70,12 @@ export function parseArgs(argv: string[]): CliOptions {
       case "--destino": opts.destination = next(); break;
       case "--relatorio": opts.reportPath = next(); break;
       case "--executar": opts.execute = true; break;
+      case "--confirmados": opts.confirmationsJson = next(); break;
+      case "--registro": opts.auditPath = next(); break;
+      case "--operador": opts.operator = next(); break;
+      case "--manifesto": opts.manifestJson = next(); break;
+      case "--origem": opts.source = next(); break;
+      case "--incluir-excluidos": opts.includeDeleted = true; break;
       case "--dry-run": opts.execute = false; break;
       default:
         throw new Error(`GestConfeita: argumento desconhecido ${arg}.`);
@@ -162,6 +185,9 @@ export async function loadInventoryDatabase(
           sizeBytes: r.size_bytes, sha256: r.sha256 ?? null,
           mimeType: r.mime_type ?? null,
           deleted: r.deleted_at != null,
+          deletedAt: r.deleted_at
+            ? new Date(r.deleted_at).toISOString() : null,
+          purpose: r.purpose ?? null,
           source: `${table}:${r.id ?? r.company_id}`,
         });
       }
@@ -178,7 +204,7 @@ export async function loadInventoryDatabase(
       "foto-receita", "recipe_images");
     await collect(
       `select id, company_id, storage_path, storage_bucket,
-              mime_type, size_bytes, sha256, deleted_at
+              mime_type, size_bytes, sha256, deleted_at, purpose
          from public.sales_attachments ${where}`,
       "anexo", "sales_attachments");
     await collect(
@@ -191,13 +217,15 @@ export async function loadInventoryDatabase(
       "logo", "storefront_settings");
     const q = await client.query(
       `select company_id, bucket_kind, quarantine_key, status,
-              expires_at
+              expires_at, updated_at
          from public.storage_upload_quarantine ${where}`, params);
     const quarantine: QuarantineRef[] = q.rows.map((r: any) => ({
       companyId: r.company_id, bucketKind: r.bucket_kind,
       key: r.quarantine_key, status: r.status,
       expiresAt: r.expires_at
         ? new Date(r.expires_at).toISOString() : null,
+      updatedAt: r.updated_at
+        ? new Date(r.updated_at).toISOString() : null,
     }));
     return fromRows(rows, quarantine, null);
   } finally {
@@ -230,19 +258,28 @@ export function buildSource(opts: CliOptions): DiskSourceStore {
 export function buildDestination(
   opts: CliOptions, env: NodeJS.ProcessEnv = process.env,
 ): BucketStore {
-  if (!opts.destination) {
+  return buildStore(opts, opts.destination, "--destino", env, true);
+}
+
+/** Loja de objetos do operador: diretório (prova local) ou provedor. */
+export function buildStore(
+  opts: CliOptions, spec: string | null, flag: string,
+  env: NodeJS.ProcessEnv = process.env,
+  guardDisk = false,
+): BucketStore {
+  if (!spec) {
     throw new Error(
-      "GestConfeita: --destino obrigatório " +
+      `GestConfeita: ${flag} obrigatório ` +
       "(diretorio:<caminho> ou provedor).");
   }
-  if (opts.destination === "provedor") {
+  if (spec === "provedor") {
     return new ProviderBucketStore(providerStoreConfigFromEnv(env));
   }
-  if (opts.destination.startsWith("diretorio:")) {
-    const root = resolve(opts.destination.slice("diretorio:".length));
+  if (spec.startsWith("diretorio:")) {
+    const root = resolve(spec.slice("diretorio:".length));
     const disk = resolve(opts.diskRoot);
-    if (root === disk || root.startsWith(disk + "/")
-      || disk.startsWith(root + "/")) {
+    if (guardDisk && (root === disk || root.startsWith(disk + "/")
+      || disk.startsWith(root + "/"))) {
       throw new Error(
         "GestConfeita: destino em diretório não pode ficar " +
         "dentro do disco de origem nem contê-lo.");
@@ -250,7 +287,7 @@ export function buildDestination(
     return new DirectoryBucketStore(root);
   }
   throw new Error(
-    `GestConfeita: --destino desconhecido: ${opts.destination}.`);
+    `GestConfeita: ${flag} desconhecido: ${spec}.`);
 }
 
 export function emitReport(

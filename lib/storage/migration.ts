@@ -24,7 +24,7 @@
  */
 import {
   existsSync, mkdirSync, readdirSync, readFileSync,
-  statSync, writeFileSync,
+  statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { sha256Hex } from "@/lib/storage/validate";
@@ -54,6 +54,10 @@ export interface ExpectedFile {
   mimeType: string | null;
   /** Linha com soft delete: arquivo é retenção (3.7). */
   deleted: boolean;
+  /** Quando o soft delete aconteceu (retenção proposta). */
+  deletedAt: string | null;
+  /** Finalidade do anexo (referencia/comprovante), se houver. */
+  purpose: string | null;
   /** Origem no banco, ex. `product_images:<id>`. */
   source: string;
 }
@@ -64,6 +68,7 @@ export interface QuarantineRef {
   key: string;
   status: string;
   expiresAt: string | null;
+  updatedAt?: string | null;
 }
 
 export interface ObjectInfo {
@@ -72,6 +77,7 @@ export interface ObjectInfo {
   key: string;
   sizeBytes: number;
   sha256: string;
+  modifiedAt?: string | null;
 }
 
 /** Linha crua do inventário (banco ou JSON do operador). */
@@ -84,6 +90,8 @@ export interface InventoryRow {
   sha256?: string | null;
   mimeType?: string | null;
   deleted?: boolean;
+  deletedAt?: string | null;
+  purpose?: string | null;
   source: string;
 }
 
@@ -150,6 +158,8 @@ export function expectedFromRows(rows: InventoryRow[]): {
       sha256: row.sha256 ?? null,
       mimeType: row.mimeType ?? null,
       deleted: row.deleted ?? false,
+      deletedAt: row.deletedAt ?? null,
+      purpose: row.purpose ?? null,
       source: row.source,
     });
   }
@@ -369,6 +379,13 @@ export interface BucketStore {
     bucketKind: StorageBucketKind, key: string,
     bytes: Uint8Array, contentType: string,
   ): Promise<"criado" | "ja-existe">;
+  /**
+   * Remove UM objeto (3.7): só a purga auditada chama, após
+   * re-conferir o hash; ausente devolve "ja-ausente".
+   */
+  remove(
+    bucketKind: StorageBucketKind, key: string,
+  ): Promise<"removido" | "ja-ausente">;
 }
 
 function safeJoin(root: string, key: string): string {
@@ -390,7 +407,9 @@ function walkDisk(root: string): ObjectInfo[] {
       else if (entry.isFile()) {
         const bytes = readFileSync(join(dir, entry.name));
         out.push({ bucketKind: null, key: rel,
-          sizeBytes: bytes.length, sha256: sha256Hex(bytes) });
+          sizeBytes: bytes.length, sha256: sha256Hex(bytes),
+          modifiedAt: statSync(join(dir, entry.name))
+            .mtime.toISOString() });
       }
     }
   };
@@ -440,6 +459,14 @@ export class DirectoryBucketStore implements BucketStore {
       throw e;
     }
   }
+  async remove(
+    bucketKind: StorageBucketKind, key: string,
+  ): Promise<"removido" | "ja-ausente"> {
+    const abs = safeJoin(join(this.root, bucketKind), key);
+    if (!existsSync(abs)) return "ja-ausente";
+    unlinkSync(abs);
+    return "removido";
+  }
 }
 
 /** Destino falso em memória, rotulado, só para testes. */
@@ -474,6 +501,12 @@ export class FakeBucketStore implements BucketStore {
     if (this.objects.has(id)) return "ja-existe";
     this.objects.set(id, Buffer.from(bytes));
     return "criado";
+  }
+  async remove(
+    bucketKind: StorageBucketKind, key: string,
+  ): Promise<"removido" | "ja-ausente"> {
+    return this.objects.delete(this.id(bucketKind, key))
+      ? "removido" : "ja-ausente";
   }
 }
 
@@ -646,6 +679,25 @@ export class ProviderBucketStore implements BucketStore {
     }
     throw new Error(
       "GestConfeita: Storage recusou subir objeto " +
+      `(HTTP ${res.status}).`);
+  }
+
+  async remove(
+    bucketKind: StorageBucketKind, key: string,
+  ): Promise<"removido" | "ja-ausente"> {
+    assertStorageKey(key);
+    const bucket = this.config.buckets[bucketKind];
+    const res = await this.fetchFn(
+      `${this.base()}/object/${bucket}`, {
+        method: "DELETE",
+        headers: this.headers(
+          { "content-type": "application/json" }),
+        body: JSON.stringify({ prefixes: [key] }),
+      });
+    if (res.ok) return "removido";
+    if (res.status === 404) return "ja-ausente";
+    throw new Error(
+      "GestConfeita: Storage recusou remover objeto " +
       `(HTTP ${res.status}).`);
   }
 }
