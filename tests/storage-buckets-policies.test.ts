@@ -114,13 +114,19 @@ const goodBuckets = (prefix = "") =>
     mimes: [...b.mimes],
   }));
 const goodPolicies = () =>
-  inventory.STORAGE_POLICIES.map((name: string) => ({
-    name, cmd: name.endsWith("_select") ? "SELECT"
-      : name.endsWith("_insert") ? "INSERT" : "DELETE",
-    roles: "{authenticated}",
-    qual: "app.storage_bucket_kind(bucket_id) is not null",
-    with_check: "",
-  }));
+  inventory.STORAGE_POLICIES.map((name: string) => name
+    === "gestconfeita_vitrine_select"
+    // 3.5 (053): única anon, SELECT estreito da vitrine.
+    ? { name, cmd: "SELECT", roles: "{anon}",
+        qual: "app.storage_bucket_kind(bucket_id) = "
+          + "'midia-privada' and "
+          + "app.is_public_storefront_object(name)",
+        with_check: "" }
+    : { name, cmd: name.endsWith("_select") ? "SELECT"
+          : name.endsWith("_insert") ? "INSERT" : "DELETE",
+        roles: "{authenticated}",
+        qual: "app.storage_bucket_kind(bucket_id) is not null",
+        with_check: "" });
 
 test("trava: storage ausente é warning declarado, não sucesso", () => {
   const gate = gateWithStorage(

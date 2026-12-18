@@ -7,7 +7,8 @@
 import { ApiError } from "@/lib/validation";
 import {
   assertStorageKey, FAMILY_BUCKET, QUARANTINE_BUCKET,
-  type QuarantineStorageAdapter, type SignedUpload,
+  type QuarantineStorageAdapter, type SignedDownload,
+  type SignedDownloadOpts, type SignedUpload,
   type SignedUploadOpts, type StorageBucketKind,
   type StorageFamily,
 } from "@/lib/storage/types";
@@ -25,6 +26,9 @@ export class FakeStorageAdapter implements QuarantineStorageAdapter {
   }
   /** URLs assinadas emitidas (prova de emissão nos testes). */
   readonly signedUploads: { family: StorageFamily; key: string }[] = [];
+  /** URLs de download emitidas (prova de emissão nos testes). */
+  readonly signedDownloads:
+    { family: StorageFamily; key: string; expiresInSeconds: number }[] = [];
   put(family: StorageFamily, key: string, bytes: Uint8Array): void {
     this.objects.set(this.id(family, key), Buffer.from(bytes));
   }
@@ -51,6 +55,30 @@ export class FakeStorageAdapter implements QuarantineStorageAdapter {
         Date.now() + opts.expiresInSeconds * 1000).toISOString(),
       local: false,
     };
+  }
+  /** 3.5: download assinado falso, rotulado; objeto precisa
+   * existir no falso, como o serviço exigiria. */
+  async createSignedDownload(
+    family: StorageFamily, key: string, opts: SignedDownloadOpts,
+  ): Promise<SignedDownload> {
+    assertStorageKey(key);
+    if (!this.objects.has(this.id(family, key))) {
+      throw new ApiError(404, "arquivo_nao_encontrado");
+    }
+    this.signedDownloads.push({
+      family, key, expiresInSeconds: opts.expiresInSeconds });
+    return {
+      url: `falso-teste://download/${FAMILY_BUCKET[family]}/${key}` +
+        `?exp=${Math.floor(Date.now() / 1000) + opts.expiresInSeconds}`,
+      expiresAt: new Date(
+        Date.now() + opts.expiresInSeconds * 1000).toISOString(),
+      local: false,
+    };
+  }
+  publicUrl(family: StorageFamily, key: string): string | null {
+    assertStorageKey(key);
+    return FAMILY_BUCKET[family] === "publico"
+      ? `falso-teste://publico/${key}` : null;
   }
   async download(
     family: StorageFamily, key: string,

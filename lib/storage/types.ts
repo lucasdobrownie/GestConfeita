@@ -75,7 +75,38 @@ export interface SignedUploadOpts {
   localUploadPath?: string;
 }
 
+/**
+ * Etapa 3, subetapa 3.5 — download por URL assinada curta
+ * (plano S14–S16). Emissão sempre após checagem empresa/
+ * papel/liberação no servidor e auditoria; a URL é portadora
+ * e não revogável individualmente — TTL curto é a mitigação.
+ * Resposta nunca leva storage_path.
+ */
+export interface SignedDownload {
+  url: string;
+  expiresAt: string;
+  /** true quando a URL é a rota local de bytes (dev/test). */
+  local: boolean;
+}
+
+export interface SignedDownloadOpts {
+  expiresInSeconds: number;
+  /** Token da sessão verificada (transporte); ausente só na
+   * vitrine pública, cuja política anon estreita (053) só
+   * alcança foto de produto publicado de loja ligada. */
+  accessToken?: string | null;
+  /** Rota local de bytes (dev/test) para montar a URL. */
+  localDownloadPath?: string;
+  /** Nome sugerido no download (anexo); nunca caminho. */
+  downloadName?: string;
+}
+
 export interface QuarantineStorageAdapter extends StorageAdapter {
+  createSignedDownload(
+    family: StorageFamily, key: string, opts: SignedDownloadOpts,
+  ): Promise<SignedDownload>;
+  /** URL pública do bucket público (só logo); null fora dele. */
+  publicUrl(family: StorageFamily, key: string): string | null;
   createSignedUpload(
     family: StorageFamily, key: string, opts: SignedUploadOpts,
   ): Promise<SignedUpload>;

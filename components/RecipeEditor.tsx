@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { uploadViaQuarantine } from "@/components/upload-client";
+import { SignedImage } from "@/components/SignedImage";
 
 // Fases 2–3 — Receitas / fichas técnicas (lista + editor mobile-first).
 // Consome a API HTTP de receitas; o custo exibido vem do servidor
@@ -564,8 +565,7 @@ export default function RecipeEditor() {
           {detail?.images?.length ? (
             <div className="mb-3 flex flex-wrap gap-2">
               {detail.images.map((img: any) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={img.id} src={`/api/images/${img.id}`} alt={img.alt_text || img.altText || form.name} className="h-28 w-28 rounded-2xl object-cover" />
+                <SignedImage key={img.id} src={`/api/images/${img.id}`} imageId={img.id} alt={img.alt_text || img.altText || form.name} className="h-28 w-28 rounded-2xl object-cover" />
               ))}
             </div>
           ) : <p className="mb-3 text-sm opacity-70">Nenhuma foto ainda (processo ou resultado da receita).</p>}

@@ -13,6 +13,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { ApiError } from "@/lib/validation";
 import {
   assertStorageKey, type QuarantineStorageAdapter,
+  type SignedDownload, type SignedDownloadOpts,
   type SignedUpload, type SignedUploadOpts, type StorageFamily,
 } from "@/lib/storage/types";
 
@@ -63,6 +64,26 @@ export class LocalStorageAdapter implements QuarantineStorageAdapter {
       local: true,
     };
   }
+  /** 3.5: dev/test a "URL assinada" é a rota local de bytes
+   * atrás da trava; expiração é informativa para a interface
+   * renovar — quem autoriza continua sendo a rota. */
+  async createSignedDownload(
+    _family: StorageFamily, key: string, opts: SignedDownloadOpts,
+  ): Promise<SignedDownload> {
+    assertStorageKey(key);
+    if (!opts.localDownloadPath) {
+      throw new Error(
+        "GestConfeita: download local exige a rota de bytes " +
+        "do arquivo (dev/test).");
+    }
+    return {
+      url: opts.localDownloadPath,
+      expiresAt: new Date(
+        Date.now() + opts.expiresInSeconds * 1000).toISOString(),
+      local: true,
+    };
+  }
+  publicUrl(): string | null { return null; }
   async download(
     family: StorageFamily, key: string,
   ): Promise<Buffer> {

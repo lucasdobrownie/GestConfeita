@@ -326,9 +326,11 @@ test("grants/EXECUTE: catálogo fechado para anon, PUBLIC e loja",
     // F9 (042): anon perdeu USAGE no schema app;
     // slug/imagem/logo são do app_server. 049: só o helper
     // booleano de escopo público (policy da vitrine), sem
-    // USAGE inalcançável como chamada direta.
+    // USAGE inalcançável como chamada direta. 053: +
+    // is_public_storefront_object (policy anon estreita
+    // da vitrine, booleano sobre objeto já público).
     assert.deepEqual(anonFns.map((r) => r.proname),
-      ["owner_public_scope"]);
+      ["is_public_storefront_object", "owner_public_scope"]);
     const publicFns = await admin(
       `select count(*)::int n from pg_proc p
         join pg_namespace n on n.oid = p.pronamespace

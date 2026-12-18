@@ -11,6 +11,7 @@ import { CartButton, ProductPurchaseForm }
   from "@/components/StorefrontCheckout";
 import { StorefrontShare }
   from "@/components/StorefrontShare";
+import { SignedImage } from "@/components/SignedImage";
 
 const brl = (v: number | null | undefined) =>
   v === null || v === undefined ? "—"
@@ -130,9 +131,11 @@ export function ProductCard({ store, product }: {
       <a href={`/loja/${store.slug}/produto/${product.slug}`}
         className="block">
         {image ? (
-          // Foto real do produto publicado, pela rota pública.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={image.url} alt={image.altText ?? product.title}
+          // Foto real do produto publicado; URL assinada
+          // curta renovada no erro (3.5).
+          <SignedImage src={image.url}
+            storefront={{ slug: store.slug, imageId: image.id }}
+            alt={image.altText ?? product.title}
             className="aspect-[4/3] w-full object-cover" />
         ) : (
           <div aria-hidden="true"
@@ -329,8 +332,8 @@ export function StorefrontProductDetail({ data }: { data: any }) {
         <article
           className="mt-3 overflow-hidden rounded-3xl bg-white shadow-sm">
           {image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={image.url}
+            <SignedImage src={image.url}
+              storefront={{ slug: store.slug, imageId: image.id }}
               alt={image.altText ?? product.title}
               className="aspect-[4/3] w-full object-cover" />
           ) : (

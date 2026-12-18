@@ -41,7 +41,7 @@ import {
   audit, requireAdmin, requireWrite, roleOf, type Ctx,
 } from "@/lib/repositories";
 import {
-  capsOf, rereadRowTx, requireAttachments,
+  capsOf, markInternal, rereadRowTx, requireAttachments,
   requireFinancialAttachments,
 } from "@/lib/repositories/permissions";
 import {
@@ -744,8 +744,14 @@ export async function deleteSalesAttachment(
  * arquivo. Matriz: comprovante só com liberação financeira;
  * referência/outro só equipe operacional (viewer não baixa).
  */
-export async function getSalesAttachmentFile(
+/**
+ * 3.5: descritor autorizado do anexo (matriz conferida;
+ * comprovante só owner/admin ou liberação). Com
+ * auditDownload, emissão auditada na mesma transação.
+ */
+export async function getSalesAttachmentDescriptor(
   db: Database, ctx: Ctx, attachmentId: string,
+  opts?: { auditDownload?: boolean },
 ) {
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
@@ -781,13 +787,25 @@ export async function getSalesAttachmentFile(
     if (!pathRow?.storage_path)
       throw new ApiError(404, "anexo_nao_encontrado",
         "Anexo não encontrado nesta empresa.");
-    return {
+    if (opts?.auditDownload) {
+      await audit(tx, ctx, "download", "sales_attachments",
+        attachmentId, { purpose: row.purpose });
+    }
+    return markInternal({
       attachment: shapeAttachment(row),
-      bytes: readAttachmentFile(pathRow.storage_path),
+      storagePath: pathRow.storage_path as string,
+      purpose: row.purpose as string,
       mimeType: row.mime_type as string,
       originalName: row.original_name as string,
-    };
+    });
   });
+}
+export async function getSalesAttachmentFile(
+  db: Database, ctx: Ctx, attachmentId: string,
+) {
+  const d = await getSalesAttachmentDescriptor(db, ctx, attachmentId);
+  const { storagePath, purpose: _purpose, ...rest } = d;
+  return { ...rest, bytes: readAttachmentFile(storagePath) };
 }
 
 export async function listCustomerAttachments(

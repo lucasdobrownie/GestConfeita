@@ -7,7 +7,7 @@
  * políticas do bucket da 051). Métodos síncronos de bytes
  * (put/get/remove legados) recusam explicitamente: arquivo
  * novo entra só pelo fluxo emissão → PUT direto → confirmação,
- * e download por URL assinada é a 3.5.
+ * e download sai por URL assinada curta (3.5).
  *
  * Ator loja não tem sessão: sem token, a emissão assinada é
  * recusada aqui (política anon não existe por desenho). O
@@ -25,7 +25,8 @@ import { ApiError } from "@/lib/validation";
 import type { StorageConfig } from "@/lib/storage/config";
 import {
   assertStorageKey, FAMILY_BUCKET, QUARANTINE_BUCKET,
-  type QuarantineStorageAdapter, type SignedUpload,
+  type QuarantineStorageAdapter, type SignedDownload,
+  type SignedDownloadOpts, type SignedUpload,
   type SignedUploadOpts, type StorageBucketKind,
   type StorageFamily,
 } from "@/lib/storage/types";
@@ -106,6 +107,64 @@ export class ProviderStorageAdapter
         Date.now() + opts.expiresInSeconds * 1000).toISOString(),
       local: false,
     };
+  }
+
+  /**
+   * 3.5: URL assinada de download. Quem assina é a sessão
+   * verificada do usuário (políticas da 051 conferem de
+   * novo); vitrine pública assina como anon e só alcança
+   * foto publicada pela política estreita da 053. Sem
+   * sessão fora da vitrine, recusa explícita — nunca chave
+   * mestra. TTL é o pedido ao serviço; expiração real,
+   * cache e erros só se provam no provedor descartável.
+   */
+  async createSignedDownload(
+    family: StorageFamily, key: string, opts: SignedDownloadOpts,
+  ): Promise<SignedDownload> {
+    assertStorageKey(key);
+    const bucket = this.bucketName(FAMILY_BUCKET[family]);
+    const res = await this.ok(await this.fetchFn(
+      `${this.base()}/object/sign/${bucket}/${key}`,
+      {
+        method: "POST",
+        headers: {
+          ...this.headers(opts.accessToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          expiresIn: opts.expiresInSeconds,
+          ...(opts.downloadName
+            ? { download: opts.downloadName } : {}),
+        }),
+      }), "emitir URL assinada de download");
+    const data = await res.json().catch(() => ({})) as {
+      signedURL?: string; signedUrl?: string; url?: string;
+    };
+    const signed = data.signedURL ?? data.signedUrl ?? data.url;
+    if (!signed) {
+      throw new ApiError(502, "storage_provedor_erro",
+        "Storage não devolveu URL assinada de download.");
+    }
+    const url = signed.startsWith("http")
+      ? signed
+      : `${this.config.url.replace(/\/$/, "")}/storage/v1` +
+        (signed.startsWith("/") ? signed : `/${signed}`);
+    return {
+      url,
+      expiresAt: new Date(
+        Date.now() + opts.expiresInSeconds * 1000).toISOString(),
+      local: false,
+    };
+  }
+
+  /** Logo no bucket público: URL pública de chave imutável
+   * (trocar logo = chave nova, plano S15). Só família logo. */
+  publicUrl(family: StorageFamily, key: string): string | null {
+    assertStorageKey(key);
+    if (FAMILY_BUCKET[family] !== "publico") return null;
+    return `${this.config.url.replace(/\/$/, "")}` +
+      `/storage/v1/object/public/` +
+      `${this.bucketName("publico")}/${key}`;
   }
 
   async download(

@@ -476,8 +476,11 @@ export async function removeStorefrontLogo(
   });
 }
 
-/** Bytes do logo público (loja ligada); caminho nunca sai daqui. */
-export async function getPublicStorefrontLogo(
+/**
+ * 3.5: descritor do logo público (loja ligada); caminho só
+ * para o servidor montar a URL pública/rota local.
+ */
+export async function getPublicStorefrontLogoDescriptor(
   db: Database, slug: string,
 ) {
   if (validateStorefrontSlug(slug))
@@ -499,9 +502,18 @@ export async function getPublicStorefrontLogo(
   if (!row)
     throw new ApiError(404, "logo_nao_encontrado",
       "Logo não encontrado.");
-  const bytes = readStorageFile(row.storage_path);
   const mime = row.storage_path.endsWith(".png")
     ? "image/png" : row.storage_path.endsWith(".webp")
       ? "image/webp" : "image/jpeg";
-  return { bytes, mimeType: mime };
+  return { storagePath: row.storage_path as string,
+    mimeType: mime };
+}
+
+/** Bytes do logo público (loja ligada); caminho nunca sai daqui. */
+export async function getPublicStorefrontLogo(
+  db: Database, slug: string,
+) {
+  const d = await getPublicStorefrontLogoDescriptor(db, slug);
+  return { bytes: readStorageFile(d.storagePath),
+    mimeType: d.mimeType };
 }

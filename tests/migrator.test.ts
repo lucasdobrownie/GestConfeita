@@ -28,13 +28,13 @@ function tempMigrations(files: Record<string, string>) {
   return dir;
 }
 
-test("migrador: carrega migrations reais 001-052 com checksum", () => {
+test("migrador: carrega migrations reais 001-053 com checksum", () => {
   const migrations = migrator.loadMigrations(
     join(process.cwd(), "supabase", "migrations"),
   );
-  assert.equal(migrations.length, 52);
+  assert.equal(migrations.length, 53);
   assert.equal(migrations[0].version, 1);
-  assert.equal(migrations[51].version, 52);
+  assert.equal(migrations[52].version, 53);
   for (const m of migrations) {
     assert.match(m.sha256, /^[0-9a-f]{64}$/);
     assert.equal(m.nonTransactional, false);
@@ -268,22 +268,28 @@ test("inventário: trava reprova resíduo e aprova fotografia limpa", () => {
     defaultAcl: [] as unknown[],
     definerWithoutSearchPath: [] as string[],
     historyGrants: [] as unknown[],
-    // 3.3 (051): fotografia limpa inclui os três buckets e
-    // as nove políticas do desenho.
+    // 3.3 (051)+3.5 (053): fotografia limpa inclui os três
+    // buckets e as dez políticas do desenho (vitrine anon
+    // estreita com o helper booleano).
     storage: {
       present: true,
       buckets: inventory.STORAGE_BUCKETS.map((b: any) => ({
         id: b.id, public: b.public, limit: b.limit,
         mimes: [...b.mimes],
       })),
-      policies: inventory.STORAGE_POLICIES.map((name: string) => ({
-        name,
-        cmd: name.endsWith("_select") ? "SELECT"
-          : name.endsWith("_insert") ? "INSERT" : "DELETE",
-        roles: "{authenticated}",
-        qual: "app.storage_bucket_kind(bucket_id) is not null",
-        with_check: "",
-      })),
+      policies: inventory.STORAGE_POLICIES.map((name: string) =>
+        name === "gestconfeita_vitrine_select"
+          ? { name, cmd: "SELECT", roles: "{anon}",
+              qual: "app.storage_bucket_kind(bucket_id) = "
+                + "'midia-privada' and "
+                + "app.is_public_storefront_object(name)",
+              with_check: "" }
+          : { name,
+              cmd: name.endsWith("_select") ? "SELECT"
+                : name.endsWith("_insert") ? "INSERT" : "DELETE",
+              roles: "{authenticated}",
+              qual: "app.storage_bucket_kind(bucket_id) is not null",
+              with_check: "" }),
     },
   };
   const clean = inventory.evaluateGate(base);

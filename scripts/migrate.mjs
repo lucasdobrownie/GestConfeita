@@ -211,6 +211,8 @@ const BENIGN_NOTICE = [
   // privilégio: em projeto do provedor o schema existe e
   // o gate de catálogo da 051 aborta em divergência.
   /^GestConfeita 051: schema storage ausente/,
+  // 053: idem para a política da vitrine (dev/test).
+  /^GestConfeita 053: schema storage ausente/,
 ];
 const PRIVILEGE_NOTICE =
   /não aplicados|não aplicado|sem privilégio|permission denied|insufficient privilege|no privileges|default privileges/i;

@@ -143,7 +143,8 @@ test("042: dono dos objetos é app_owner; login mínimo sem tabela", async () =>
   // EXECUTE fechado: app_server slug/imagem/logo/head +
   // 11 helpers booleanos de escopo do dono (049; policy é
   // avaliada como quem consulta); app_job head + helpers;
-  // anon só owner_public_scope (sem USAGE em app).
+  // anon owner_public_scope + is_public_storefront_object
+  // (053, policy da vitrine; sem USAGE em app).
   const exec = await admin(
     `select r.rolname,
        count(*) filter (
@@ -157,7 +158,7 @@ test("042: dono dos objetos é app_owner; login mínimo sem tabela", async () =>
   );
   assert.deepEqual(
     Object.fromEntries(exec.map((r) => [r.rolname, r.n])),
-    { anon: 1, app_job: 12, app_server: 15 },
+    { anon: 2, app_job: 12, app_server: 15 },
   );
 });
 

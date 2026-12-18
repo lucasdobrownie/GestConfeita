@@ -182,9 +182,11 @@ test("grants: trigger sem EXECUTE, listas fechadas, função nova fechada",
     // F9 (042): anon perdeu USAGE no schema app;
     // slug/imagem/logo são do app_server. 049: só o helper
     // booleano de escopo público (policy da vitrine), sem
-    // USAGE inalcançável como chamada direta.
+    // USAGE inalcançável como chamada direta. 053: +
+    // is_public_storefront_object (policy anon estreita
+    // da vitrine, booleano sobre objeto já público).
     assert.deepEqual(anonFns.map((r) => r.proname),
-      ["owner_public_scope"]);
+      ["is_public_storefront_object", "owner_public_scope"]);
     // Anexar trigger definer a tabela temporária: negado.
     await assert.rejects(db.queryAs(viewerA,
       `create temp table zz_probe (id int)`),

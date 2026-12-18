@@ -5,7 +5,7 @@ import { convertQtyDec } from "@/lib/domain/recipe-cost";
 import { ApiError } from "@/lib/validation";
 import { formatDocument, validateDocument } from "@/lib/domain/stock";
 import {
-  capsOf, rereadRowTx, resolveMatrix,
+  capsOf, markInternal, rereadRowTx, resolveMatrix,
 } from "@/lib/repositories/permissions";
 export { requireFinancial, requireCosts }
   from "@/lib/repositories/permissions";
@@ -883,7 +883,16 @@ export async function addProductImage(db: Database, ctx: Ctx, productId: string,
     });
   } catch (e) { if (e instanceof ApiError) throw e; mapDbError(e); }
 }
-export async function getImage(db: Database, ctx: Ctx, imageId: string) {
+/**
+ * 3.5: descritor autorizado da foto interna (empresa/papel
+ * conferidos, caminho só para o servidor assinar). Com
+ * auditDownload, a emissão fica auditada na mesma transação
+ * (ação download; viewer só foto operacional, 053).
+ */
+export async function getImageDescriptor(
+  db: Database, ctx: Ctx, imageId: string,
+  opts?: { auditDownload?: boolean },
+) {
   return db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
     await roleOf(tx, ctx);
     // Foto de produto OU de ficha técnica (Fase 2), sempre da empresa do contexto.
@@ -906,7 +915,23 @@ export async function getImage(db: Database, ctx: Ctx, imageId: string) {
     if (!pathRow?.storage_path)
       throw new ApiError(404, "nao_encontrado");
     const { storage_path: _storagePath, ...safeRow } = row;
-    return { ...safeRow,
-      bytes: readStorageFile(pathRow.storage_path) };
+    if (opts?.auditDownload) {
+      await audit(tx, ctx, "download",
+        row.image_kind === "produto"
+          ? "product_images" : "recipe_images",
+        imageId, { familia: row.image_kind });
+    }
+    // Descritor é uso interno do servidor (assinar/ler
+    // bytes): caminho não é shape de API (markInternal).
+    return markInternal({ ...safeRow,
+      family: (row.image_kind === "produto"
+        ? "foto-produto" : "foto-receita") as
+        "foto-produto" | "foto-receita",
+      storagePath: pathRow.storage_path as string });
   });
+}
+export async function getImage(db: Database, ctx: Ctx, imageId: string) {
+  const d = await getImageDescriptor(db, ctx, imageId);
+  const { storagePath, family: _family, ...safeRow } = d;
+  return { ...safeRow, bytes: readStorageFile(storagePath) };
 }

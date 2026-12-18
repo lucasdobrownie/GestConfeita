@@ -89,6 +89,9 @@ export const STORAGE_POLICIES = [
   "gestconfeita_attachments_delete",
   "gestconfeita_logo_select", "gestconfeita_logo_insert",
   "gestconfeita_logo_delete",
+  // 3.5 (053): única política anon — SELECT estreito de
+  // foto publicada da vitrine; qualquer outra anon reprova.
+  "gestconfeita_vitrine_select",
 ];
 
 // Lista fechada A1 (migration 045): colunas sensíveis das 37
@@ -766,7 +769,8 @@ export function evaluateGate(inv) {
       );
     }
     const anonExtra = (anon.functionsApp.executeNames ?? [])
-      .filter((f) => f !== "owner_public_scope");
+      .filter((f) => !["owner_public_scope",
+        "is_public_storefront_object"].includes(f));
     if (anonExtra.length > 0) {
       failures.push(
         `anon executa ${anonExtra.join(", ")} de app ` +
@@ -1112,10 +1116,19 @@ export function evaluateGate(inv) {
           `política ${pol.name} com ${pol.cmd} em ` +
             "storage.objects (051: sem upsert)");
       }
-      if (/anon/.test(pol.roles ?? "")) {
+      if (/anon/.test(pol.roles ?? "")
+          && pol.name !== "gestconfeita_vitrine_select") {
         failures.push(
           `política ${pol.name} para anon em storage.objects ` +
-            "(051: nenhuma política anon)");
+            "(053: só a vitrine estreita pode ser anon)");
+      }
+      if (pol.name === "gestconfeita_vitrine_select"
+          && (pol.cmd !== "SELECT"
+              || !/is_public_storefront_object/.test(
+                   `${pol.qual ?? ""}`))) {
+        failures.push(
+          "política da vitrine fora do desenho (053: SELECT " +
+            "só de foto publicada de loja ligada)");
       }
       const expr = `${pol.qual ?? ""} ${pol.with_check ?? ""}`;
       if (!/storage_company_id|storage_bucket_kind/.test(expr)) {

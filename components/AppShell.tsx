@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { uploadViaQuarantine } from "@/components/upload-client";
+import { SignedImage } from "@/components/SignedImage";
 
 type Section = "products" | "ingredients" | "categories" | "suppliers";
 const NAV: { id: Section | "recipes"; label: string; href: string }[] = [
@@ -177,8 +178,7 @@ export default function AppShell({ section }: { section: Section }) {
           {items.map((item) => (
             <li key={item.id} className="rounded-3xl bg-white p-4 shadow-sm">
               {section === "products" && item.images?.[0] && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={`/api/images/${item.images[0].id}`} alt={item.images[0].alt_text || item.name} className="mb-3 h-40 w-full rounded-2xl object-cover" />
+                <SignedImage src={`/api/images/${item.images[0].id}`} imageId={item.images[0].id} alt={item.images[0].alt_text || item.name} className="mb-3 h-40 w-full rounded-2xl object-cover" />
               )}
               <p className="font-bold">{item.name}</p>
               <p className="text-sm opacity-75">{describe(section, item, brl)}</p>
