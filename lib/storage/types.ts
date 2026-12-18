@@ -34,6 +34,67 @@ export interface StorageAdapter {
   remove(family: StorageFamily, key: string): void;
 }
 
+/**
+ * Etapa 3, subetapa 3.4 — upload via quarentena (plano S10).
+ * O servidor autoriza e emite URL assinada de upload para
+ * `{empresa}/quarantine/{uuid}.ext`; o navegador envia direto
+ * ao Storage (fora da função); a confirmação baixa da
+ * quarentena, valida conteúdo/tamanho/hash e só então promove
+ * à chave final. Logo usa quarentena na mídia privada — nunca
+ * no bucket público antes de validado.
+ */
+export const QUARANTINE_BUCKET: Record<StorageFamily, StorageBucketKind> = {
+  "foto-produto": "midia-privada",
+  "foto-receita": "midia-privada",
+  "logo": "midia-privada",
+  "anexo": "anexos-privados",
+};
+
+export interface SignedUpload {
+  /** URL para PUT direto do arquivo (capacidade curta). */
+  url: string;
+  method: "PUT";
+  headers: Record<string, string>;
+  expiresAt: string;
+  /** true quando o PUT é na própria API (disco dev/test). */
+  local: boolean;
+}
+
+export interface SignedUploadOpts {
+  expiresInSeconds: number;
+  contentType: string;
+  /**
+   * Token da sessão verificada do usuário (transporte para o
+   * Storage; autorização já foi conferida no servidor e as
+   * políticas do bucket conferem de novo). Nunca service_role.
+   * Ausente = ator loja (sem sessão): o provedor recusa sem
+   * política anon — pendência declarada da 3.4.
+   */
+  accessToken?: string | null;
+  /** Rota local de conteúdo (dev/test) para montar a URL. */
+  localUploadPath?: string;
+}
+
+export interface QuarantineStorageAdapter extends StorageAdapter {
+  createSignedUpload(
+    family: StorageFamily, key: string, opts: SignedUploadOpts,
+  ): Promise<SignedUpload>;
+  download(
+    family: StorageFamily, key: string,
+    opts?: { accessToken?: string | null; bucket?: StorageBucketKind },
+  ): Promise<Buffer>;
+  /** Promove quarentena → chave final (mesmo bucket ou cópia). */
+  promote(
+    family: StorageFamily, fromKey: string, toKey: string,
+    bytes: Uint8Array,
+    opts?: { accessToken?: string | null; contentType?: string },
+  ): Promise<void>;
+  removeAsync(
+    family: StorageFamily, key: string,
+    opts?: { accessToken?: string | null; bucket?: StorageBucketKind },
+  ): Promise<void>;
+}
+
 /** Chave válida: primeiro segmento é a empresa, sem travessia. */
 export function assertStorageKey(key: string): void {
   if (!key || key.startsWith("/") || key.includes("\\")

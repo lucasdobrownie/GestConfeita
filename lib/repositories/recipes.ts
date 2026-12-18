@@ -1355,6 +1355,21 @@ export async function addRecipeImage(
     return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       requireWrite(await roleOf(tx, ctx));
       await recipeRow(tx, ctx, recipeId);
+      const priorId = (await tx.query(
+        `select app.find_file_row_by_storage_path($1,$2,$3) as id`,
+        [ctx.companyId, "recipe", img.storagePath])).rows[0] as any;
+      const prior = priorId?.id ? { id: priorId.id } : null;
+      if (prior) {
+        const row = await rereadRowTx(
+          tx, ctx, "recipe_images", prior.id);
+        const { storage_path: _p, ...safeRow } = row;
+        return {
+          ...safeRow, recipeId: row.recipe_id,
+          altText: row.alt_text, mimeType: row.mime_type,
+          sizeBytes: row.size_bytes, sortOrder: row.sort_order,
+          isPrimary: row.is_primary,
+        };
+      }
       const count = Number((await tx.query(
         `select count(*) total from public.recipe_images_operational
          where company_id=$1 and recipe_id=$2 and deleted_at is null`,

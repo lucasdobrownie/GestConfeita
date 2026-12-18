@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { uploadViaQuarantine } from "@/components/upload-client";
 
 // Fases 2–3 — Receitas / fichas técnicas (lista + editor mobile-first).
 // Consome a API HTTP de receitas; o custo exibido vem do servidor
@@ -365,10 +366,12 @@ export default function RecipeEditor() {
 
   async function uploadPhoto(file: File) {
     if (!editingId) { setErr("Salve a receita antes de enviar a foto da ficha."); return; }
-    const fd = new FormData(); fd.append("file", file);
-    const r = await fetch(`/api/recipes/${editingId}/images`, { method: "POST", body: fd });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) { setErr(d.message || d.error || "Erro ao enviar foto."); return; }
+    try {
+      await uploadViaQuarantine({
+        family: "foto-receita",
+        target: { recipeId: editingId }, file,
+      });
+    } catch (e: any) { setErr(e.message); return; }
     setMsg("Foto da ficha enviada."); await refreshDetail(editingId);
   }
 

@@ -7,9 +7,9 @@
  * e recusam sem configuração ou com variável de disco presente
  * — sem fallback silencioso para `storage-dev`. Nenhuma chave
  * service_role no ambiente da aplicação (S5, regra da 2.6).
- * Bucket real ainda não é ligado nesta subetapa (3.2/3.3): a
- * configuração válida libera o adaptador do provedor, que recusa
- * operar até os buckets/políticas existirem — nunca cai para disco.
+ * Buckets/políticas são a 3.3 e o upload via quarentena a
+ * 3.4: a configuração válida libera o adaptador do provedor,
+ * que nunca cai para disco.
  */
 import { join, resolve } from "node:path";
 import type { StorageBucketKind } from "@/lib/storage/types";

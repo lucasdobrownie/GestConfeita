@@ -28,13 +28,13 @@ function tempMigrations(files: Record<string, string>) {
   return dir;
 }
 
-test("migrador: carrega migrations reais 001-051 com checksum", () => {
+test("migrador: carrega migrations reais 001-052 com checksum", () => {
   const migrations = migrator.loadMigrations(
     join(process.cwd(), "supabase", "migrations"),
   );
-  assert.equal(migrations.length, 51);
+  assert.equal(migrations.length, 52);
   assert.equal(migrations[0].version, 1);
-  assert.equal(migrations[50].version, 51);
+  assert.equal(migrations[51].version, 52);
   for (const m of migrations) {
     assert.match(m.sha256, /^[0-9a-f]{64}$/);
     assert.equal(m.nonTransactional, false);

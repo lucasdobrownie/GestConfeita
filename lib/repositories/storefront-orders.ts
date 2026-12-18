@@ -537,16 +537,49 @@ export async function declareStorefrontPayment(
  * ator de sistema `loja`, sem confirmar nada. Dentro do prazo,
  * pausa a expiração até a equipe decidir.
  */
+/** Arquivo já validado/promovido da quarentena (3.4). */
+export interface PromotedProofFile {
+  storagePath: string; mimeType: string; sizeBytes: number;
+  sha256: string; originalName: string;
+}
+
 export async function uploadStorefrontProof(
   db: Database, slug: string, token: string,
   file: ProofFile, idempotencyKey: string,
   opts?: StorefrontOrdersOpts,
 ) {
+  return uploadStorefrontProofCore(
+    db, slug, token, file, null, idempotencyKey, opts);
+}
+
+/** Confirmação da quarentena: bytes já validados no servidor. */
+export async function uploadStorefrontProofPromoted(
+  db: Database, slug: string, token: string,
+  promoted: PromotedProofFile, idempotencyKey: string,
+  opts?: StorefrontOrdersOpts,
+) {
+  return uploadStorefrontProofCore(
+    db, slug, token, null, promoted, idempotencyKey, opts);
+}
+
+async function uploadStorefrontProofCore(
+  db: Database, slug: string, token: string,
+  file: ProofFile | null, promoted: PromotedProofFile | null,
+  idempotencyKey: string,
+  opts?: StorefrontOrdersOpts,
+) {
   if (!/^[^\s]{8,200}$/.test(idempotencyKey ?? ""))
     throw new ApiError(400, "dados_invalidos",
       "Chave de idempotência inválida.");
-  const mime = validateAttachment(file.bytes, file.declaredType);
-  const proofSha = sha256Hex(file.bytes);
+  const mime = promoted
+    ? promoted.mimeType
+    : validateAttachment(file!.bytes, file!.declaredType);
+  const proofSha = promoted
+    ? promoted.sha256 : sha256Hex(file!.bytes);
+  const proofSize = promoted
+    ? promoted.sizeBytes : file!.bytes.length;
+  const proofName = promoted
+    ? promoted.originalName : file!.originalName;
   const now = nowOf(opts);
   const scope = await resolveStorefrontScope(db, slug);
   await assertStorefrontRateLimit(db, scope,
@@ -584,8 +617,11 @@ export async function uploadStorefrontProof(
           throw new ApiError(429, "limite_comprovantes",
             "Limite de comprovantes deste pedido atingido. "
             + "Fale com a loja.");
-        savedPath = saveAttachmentFile(row.company_id, "encomenda",
-          row.sales_order_id, file.bytes, mime);
+        savedPath = promoted
+          ? promoted.storagePath
+          : saveAttachmentFile(row.company_id, "encomenda",
+              row.sales_order_id, file!.bytes, mime,
+              "comprovante");
         // Sem RETURNING: a loja só lê o comprovante depois de
         // vinculado ao pedido (policy restritiva da 038).
         const attachment = { id: randomUUID() };
@@ -597,8 +633,8 @@ export async function uploadStorefrontProof(
            values ($1,$2,$3,'comprovante',$4,$5,$6,$7,$8,null,'loja')`,
           [attachment.id, row.company_id, row.sales_order_id,
             savedPath,
-            sanitizeOriginalName(file.originalName, mime), mime,
-            file.bytes.length, proofSha]);
+            sanitizeOriginalName(proofName, mime), mime,
+            proofSize, proofSha]);
         await tx.query(
           `update public.storefront_orders
            set proof_attachment_id=$3, proof_submitted_at=$4,
@@ -645,7 +681,7 @@ export async function uploadStorefrontProof(
     if (outcome.kind === "expired") throw expiredError();
     return outcome.result;
   } catch (e) {
-    if (savedPath && !(e instanceof ApiError
+    if (savedPath && !promoted && !(e instanceof ApiError
         && e.code === "sinal_expirado"))
       removeAttachmentFile(savedPath);
     throw e;

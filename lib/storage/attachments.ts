@@ -21,20 +21,33 @@ export {
 } from "@/lib/storage/validate";
 
 /**
- * Grava o arquivo em <empresa>/vendas/<dono>/<id-do-dono>/<uuid>.<ext>
- * e devolve o caminho relativo guardado no banco.
+ * Grava em <empresa>/vendas/<finalidade>/<dono>/<id>/<uuid>.<ext>
+ * (S7: prefixo distingue comprovante de referência para a
+ * política do bucket; "outro" cai no prefixo de referência,
+ * finalidade continua na coluna). Devolve o caminho relativo.
  */
-export function saveAttachmentFile(
-  companyId: string, ownerKind: string, ownerId: string,
-  bytes: Uint8Array, mimeType: string,
+export function attachmentFinalKey(
+  companyId: string, purpose: string, ownerKind: string,
+  ownerId: string, mimeType: string,
 ): string {
   const ext = ATTACHMENT_EXTENSIONS[mimeType];
   if (!ext) {
     throw new ApiError(400, "anexo_tipo_invalido",
       "Tipo de anexo não aceito.");
   }
-  const rel = `${companyId}/vendas/${ownerKind}/${ownerId}/`
+  const segment = purpose === "comprovante"
+    ? "comprovante" : "referencia";
+  return `${companyId}/vendas/${segment}/${ownerKind}/${ownerId}/`
     + `${randomUUID()}.${ext}`;
+}
+
+export function saveAttachmentFile(
+  companyId: string, ownerKind: string, ownerId: string,
+  bytes: Uint8Array, mimeType: string,
+  purpose = "comprovante",
+): string {
+  const rel = attachmentFinalKey(
+    companyId, purpose, ownerKind, ownerId, mimeType);
   getStorage().put("anexo", rel, bytes);
   return rel;
 }

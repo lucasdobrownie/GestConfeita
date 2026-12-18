@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { ModuleNav, api, inputCls, labelCls } from "@/components/Nav";
+import { uploadViaQuarantine } from "@/components/upload-client";
 import { availabilityLabel } from "@/lib/domain/storefront";
 import { StorefrontCouponsAdmin }
   from "@/components/StorefrontCouponsAdmin";
@@ -447,14 +448,10 @@ export function StorefrontAdmin() {
                     const file = e.target.files?.[0];
                     e.target.value = "";
                     if (!file) return;
-                    const form = new FormData();
-                    form.set("file", file);
                     void act(async () => {
-                      const r = await fetch("/api/storefront/logo",
-                        { method: "POST", body: form });
-                      const b = await r.json().catch(() => ({}));
-                      if (!r.ok)
-                        throw new Error(b.message || "Erro no envio.");
+                      await uploadViaQuarantine({
+                        family: "logo", file,
+                      });
                     }, "Logo da loja salvo.");
                   }} />
               </label>

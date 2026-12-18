@@ -98,7 +98,8 @@ export interface PgDbConfig {
 // internalizados por trigger (048).
 // 2.9: FORCE RLS seletivo com policies de dono (049).
 // 3.3: metadados de arquivo (050) + buckets/políticas (051).
-export const EXPECTED_MIGRATION_HEAD = 51;
+// 3.4: registro de upload via quarentena (052).
+export const EXPECTED_MIGRATION_HEAD = 52;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {

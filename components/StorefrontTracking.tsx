@@ -1,5 +1,8 @@
 "use client";
 import { useRef, useState } from "react";
+import {
+  uploadStorefrontProofViaQuarantine,
+} from "@/components/upload-client";
 
 /**
  * Pagamento/acompanhamento do cliente (Fase 9, etapa 3):
@@ -154,12 +157,11 @@ export function StorefrontTracking({ slug, token, initial }: {
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
-                const form = new FormData();
-                form.set("file", file);
-                form.set("idempotencyKey", newKey());
-                void act(() => fetch(`${base}/comprovante`, {
-                  method: "POST", body: form,
-                }), "Comprovante enviado. A loja vai conferir "
+                void act(async () => {
+                  await uploadStorefrontProofViaQuarantine(
+                    base, file);
+                  return new Response("{}", { status: 200 });
+                }, "Comprovante enviado. A loja vai conferir "
                   + "e confirmar.");
                 e.target.value = "";
               }} />

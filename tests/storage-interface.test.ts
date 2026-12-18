@@ -92,14 +92,14 @@ test("chave mestra e bucket único legado são recusados em qualquer modo", () =
   })), /bucket único.*não é mais aceito/);
 });
 
-test("adaptador do provedor recusa operar até 3.2/3.3, sem cair para disco", () => {
+test("provedor recusa bytes síncronos; arquivo só via quarentena (3.4)", () => {
   const adapter = createStorageAdapter(validateStorageConfig(env(VALID_PROD)));
   assert.throws(
     () => adapter.put("foto-produto", "empresa/produtos/p/f.jpg", new Uint8Array([1])),
-    /Storage real ainda não ligado.*sem fallback para disco/);
+    /só pelo fluxo de quarentena.*sem fallback para disco/);
   assert.throws(
     () => adapter.get("anexo", "empresa/vendas/encomenda/o/a.pdf"),
-    /Storage real ainda não ligado/);
+    /só pelo fluxo de quarentena/);
 });
 
 test("adaptador local grava, lê, remove e barra travessia", () => {

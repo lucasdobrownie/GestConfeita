@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { api, inputCls, labelCls } from "@/components/Nav";
 import { brl } from "@/components/SalesOrderEditor";
+import { uploadViaQuarantine } from "@/components/upload-client";
 
 /**
  * Painéis do detalhe da encomenda (Fase 5, etapa 3; Fase 7 etapa
@@ -401,14 +402,12 @@ export function AttachmentsPanel(
     if (!file) { onError("Escolha um arquivo."); return; }
     setBusy(true); onError("");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("purpose", purpose);
-      if (itemId) fd.append("salesOrderItemId", itemId);
-      const r = await fetch(`/api/sales/orders/${detail.id}/attachments`,
-        { method: "POST", body: fd });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data.message || "Erro ao anexar.");
+      await uploadViaQuarantine({
+        family: "anexo", purpose, file,
+        target: itemId
+          ? { orderId: detail.id, itemId }
+          : { orderId: detail.id },
+      });
       if (fileRef.current) fileRef.current.value = "";
       await refresh();
       onMessage("Anexo salvo (privado, só a empresa acessa).");

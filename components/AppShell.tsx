@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { uploadViaQuarantine } from "@/components/upload-client";
 
 type Section = "products" | "ingredients" | "categories" | "suppliers";
 const NAV: { id: Section | "recipes"; label: string; href: string }[] = [
@@ -80,10 +81,11 @@ export default function AppShell({ section }: { section: Section }) {
     catch (e: any) { setErr(e.message); }
   }
   async function uploadPhoto(productId: string, file: File) {
-    const fd = new FormData(); fd.append("file", file);
-    const r = await fetch(`/api/products/${productId}/images`, { method: "POST", body: fd });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) { setErr(d.message || "Erro ao enviar foto."); return; }
+    try {
+      await uploadViaQuarantine({
+        family: "foto-produto", target: { productId }, file,
+      });
+    } catch (e: any) { setErr(e.message); return; }
     setMsg("Foto enviada."); await load();
   }
 

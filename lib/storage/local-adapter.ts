@@ -12,10 +12,11 @@ import {
 import { dirname, join, resolve, sep } from "node:path";
 import { ApiError } from "@/lib/validation";
 import {
-  assertStorageKey, type StorageAdapter, type StorageFamily,
+  assertStorageKey, type QuarantineStorageAdapter,
+  type SignedUpload, type SignedUploadOpts, type StorageFamily,
 } from "@/lib/storage/types";
 
-export class LocalStorageAdapter implements StorageAdapter {
+export class LocalStorageAdapter implements QuarantineStorageAdapter {
   readonly kind = "local" as const;
   constructor(private readonly root: string) {}
 
@@ -38,6 +39,46 @@ export class LocalStorageAdapter implements StorageAdapter {
     const abs = this.abs(key);
     if (!existsSync(abs)) throw new ApiError(404, "arquivo_nao_encontrado");
     return readFileSync(abs);
+  }
+
+  /**
+   * 3.4: em dev/test o "upload direto" é PUT na rota local de
+   * conteúdo (atrás da trava de modo); fora daqui disco não
+   * existe. A URL carrega só o id da emissão, nunca a chave.
+   */
+  async createSignedUpload(
+    _family: StorageFamily, key: string, opts: SignedUploadOpts,
+  ): Promise<SignedUpload> {
+    assertStorageKey(key);
+    if (!opts.localUploadPath) {
+      throw new Error(
+        "GestConfeita: upload local exige a rota de conteúdo " +
+        "da emissão (dev/test).");
+    }
+    return {
+      url: opts.localUploadPath, method: "PUT",
+      headers: { "content-type": opts.contentType },
+      expiresAt: new Date(
+        Date.now() + opts.expiresInSeconds * 1000).toISOString(),
+      local: true,
+    };
+  }
+  async download(
+    family: StorageFamily, key: string,
+  ): Promise<Buffer> {
+    return this.get(family, key);
+  }
+  async promote(
+    family: StorageFamily, fromKey: string, toKey: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    this.put(family, toKey, bytes);
+    this.remove(family, fromKey);
+  }
+  async removeAsync(
+    family: StorageFamily, key: string,
+  ): Promise<void> {
+    this.remove(family, key);
   }
 
   remove(_family: StorageFamily, key: string): void {

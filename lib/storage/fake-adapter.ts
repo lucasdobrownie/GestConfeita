@@ -6,18 +6,25 @@
  */
 import { ApiError } from "@/lib/validation";
 import {
-  assertStorageKey, FAMILY_BUCKET,
-  type StorageAdapter, type StorageFamily,
+  assertStorageKey, FAMILY_BUCKET, QUARANTINE_BUCKET,
+  type QuarantineStorageAdapter, type SignedUpload,
+  type SignedUploadOpts, type StorageBucketKind,
+  type StorageFamily,
 } from "@/lib/storage/types";
 
-export class FakeStorageAdapter implements StorageAdapter {
+export class FakeStorageAdapter implements QuarantineStorageAdapter {
   readonly kind = "falso-teste" as const;
   readonly objects = new Map<string, Buffer>();
 
-  private id(family: StorageFamily, key: string): string {
+  private id(
+    family: StorageFamily, key: string,
+    bucket?: StorageBucketKind,
+  ): string {
     assertStorageKey(key);
-    return `${FAMILY_BUCKET[family]}/${key}`;
+    return `${bucket ?? FAMILY_BUCKET[family]}/${key}`;
   }
+  /** URLs assinadas emitidas (prova de emissão nos testes). */
+  readonly signedUploads: { family: StorageFamily; key: string }[] = [];
   put(family: StorageFamily, key: string, bytes: Uint8Array): void {
     this.objects.set(this.id(family, key), Buffer.from(bytes));
   }
@@ -28,5 +35,43 @@ export class FakeStorageAdapter implements StorageAdapter {
   }
   remove(family: StorageFamily, key: string): void {
     this.objects.delete(this.id(family, key));
+  }
+
+  /** 3.4: upload assinado falso, rotulado; PUT simulado via put. */
+  async createSignedUpload(
+    family: StorageFamily, key: string, opts: SignedUploadOpts,
+  ): Promise<SignedUpload> {
+    assertStorageKey(key);
+    this.signedUploads.push({ family, key });
+    return {
+      url: `falso-teste://upload/${QUARANTINE_BUCKET[family]}/${key}`,
+      method: "PUT",
+      headers: { "content-type": opts.contentType },
+      expiresAt: new Date(
+        Date.now() + opts.expiresInSeconds * 1000).toISOString(),
+      local: false,
+    };
+  }
+  async download(
+    family: StorageFamily, key: string,
+    opts?: { bucket?: StorageBucketKind },
+  ): Promise<Buffer> {
+    const found = this.objects.get(this.id(family, key, opts?.bucket));
+    if (!found) throw new ApiError(404, "arquivo_nao_encontrado");
+    return Buffer.from(found);
+  }
+  async promote(
+    family: StorageFamily, fromKey: string, toKey: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    this.put(family, toKey, bytes);
+    this.objects.delete(
+      this.id(family, fromKey, QUARANTINE_BUCKET[family]));
+  }
+  async removeAsync(
+    family: StorageFamily, key: string,
+    opts?: { bucket?: StorageBucketKind },
+  ): Promise<void> {
+    this.objects.delete(this.id(family, key, opts?.bucket));
   }
 }

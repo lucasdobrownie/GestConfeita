@@ -402,7 +402,28 @@ export async function uploadStorefrontLogo(
   db: Database, ctx: Ctx,
   file: { bytes: Uint8Array; declaredType: string },
 ) {
-  const mime = validateImage(file.bytes, file.declaredType);
+  return uploadStorefrontLogoCore(db, ctx, file, null);
+}
+
+/** Confirmação da quarentena (3.4): logo já validado/promovido. */
+export async function uploadStorefrontLogoPromoted(
+  db: Database, ctx: Ctx,
+  promoted: { storagePath: string; mimeType: string;
+    sizeBytes: number },
+) {
+  return uploadStorefrontLogoCore(db, ctx, null, promoted);
+}
+
+async function uploadStorefrontLogoCore(
+  db: Database, ctx: Ctx,
+  file: { bytes: Uint8Array; declaredType: string } | null,
+  promoted: { storagePath: string; mimeType: string;
+    sizeBytes: number } | null,
+) {
+  const mime = promoted ? promoted.mimeType
+    : validateImage(file!.bytes, file!.declaredType);
+  const sizeBytes = promoted ? promoted.sizeBytes
+    : file!.bytes.length;
   let savedPath: string | null = null;
   try {
     return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
@@ -416,8 +437,9 @@ export async function uploadStorefrontLogo(
         throw new ApiError(409, "loja_nao_configurada",
           "Salve as configurações da loja antes de enviar "
           + "o logo.");
-      savedPath = saveStorefrontLogoFile(
-        ctx.companyId, file.bytes, mime);
+      savedPath = promoted ? promoted.storagePath
+        : saveStorefrontLogoFile(
+            ctx.companyId, file!.bytes, mime);
       await tx.query(
         `update public.storefront_settings
          set logo_storage_path = $2, updated_by = $3
@@ -426,13 +448,13 @@ export async function uploadStorefrontLogo(
       await audit(tx, ctx, "storefront_logo_uploaded",
         "storefront_settings", ctx.companyId,
         { slug: settings.slug, mimeType: mime,
-          sizeBytes: file.bytes.length });
+          sizeBytes });
       return { slug: settings.slug as string,
         logoUrl: `/api/loja/${settings.slug}/logo`,
         mimeType: mime };
     });
   } catch (e) {
-    if (savedPath) removeAttachmentFile(savedPath);
+    if (savedPath && !promoted) removeAttachmentFile(savedPath);
     throw e;
   }
 }

@@ -479,19 +479,46 @@ export interface AttachmentOwner {
   paymentId?: string | null;
 }
 
+export interface PromotedAttachmentFile {
+  storagePath: string; mimeType: string; sizeBytes: number;
+  sha256: string; originalName: string;
+}
+
 export async function addSalesAttachment(
   db: Database, ctx: Ctx, owner: AttachmentOwner,
   input: { purpose: string; bytes: Uint8Array; declaredType: string;
     originalName: string },
   opts?: SalesOpts,
 ) {
+  return addSalesAttachmentCore(db, ctx, owner, input, null, opts);
+}
+
+/** Confirmação da quarentena (3.4): bytes já validados. */
+export async function addSalesAttachmentPromoted(
+  db: Database, ctx: Ctx, owner: AttachmentOwner,
+  input: { purpose: string } & PromotedAttachmentFile,
+  opts?: SalesOpts,
+) {
+  return addSalesAttachmentCore(db, ctx, owner, null, input, opts);
+}
+
+async function addSalesAttachmentCore(
+  db: Database, ctx: Ctx, owner: AttachmentOwner,
+  input: { purpose: string; bytes: Uint8Array; declaredType: string;
+    originalName: string } | null,
+  promoted: ({ purpose: string } & PromotedAttachmentFile) | null,
+  opts?: SalesOpts,
+) {
+  const purpose = (promoted ?? input)!.purpose;
+  const originalName = (promoted ?? input)!.originalName;
   const now = nowOf(opts);
   let savedPath: string | null = null;
   try {
     return await db.asUser(ctx.identity ?? ctx.userId, async (tx) => {
       const role = await roleOf(tx, ctx);
       requireWrite(role);
-      const mime = validateAttachment(input.bytes, input.declaredType);
+      const mime = promoted ? promoted.mimeType
+        : validateAttachment(input!.bytes, input!.declaredType);
       // Resolve o dono (XOR) e o documento relacionado, se houver.
       let orderId: string | null = null;
       let customerId: string | null = null;
@@ -554,23 +581,47 @@ export async function addSalesAttachment(
         throw new ApiError(400, "anexo_sem_dono",
           "Anexo precisa de documento, item, pagamento ou cliente.");
       }
-      if (input.purpose === "comprovante" && !paymentId
+      if (purpose === "comprovante" && !paymentId
         && !(owner.orderId && !itemId)) {
         throw new ApiError(400, "comprovante_invalido",
           "Comprovante é anexo da encomenda ou do pagamento.");
       }
-      if (input.purpose === "referencia" && paymentId) {
+      if (purpose === "referencia" && paymentId) {
         throw new ApiError(400, "referencia_invalida",
           "Referência é anexo do documento, item ou cliente.");
       }
-      savedPath = saveAttachmentFile(ctx.companyId, ownerKind, ownerId,
-        input.bytes, mime);
+      if (promoted) {
+        const priorId = (await tx.query(
+          `select app.find_file_row_by_storage_path($1,$2,$3) as id`,
+          [ctx.companyId, "attachment",
+           promoted.storagePath])).rows[0] as any;
+        if (priorId?.id) {
+          return {
+            attachment: shapeAttachment({
+              id: priorId.id, customer_id: customerId,
+              sales_order_id: itemId || paymentId ? null : orderId,
+              sales_order_item_id: itemId, payment_id: paymentId,
+              purpose, original_name: sanitizeOriginalName(
+                originalName, mime),
+              mime_type: mime, size_bytes: promoted.sizeBytes,
+              sha256: promoted.sha256, uploaded_by: ctx.userId,
+              created_at: now.toISOString(),
+            }),
+            role, replayed: true,
+          };
+        }
+      }
+      savedPath = promoted ? promoted.storagePath
+        : saveAttachmentFile(ctx.companyId, ownerKind, ownerId,
+            input!.bytes, mime, purpose);
       // Sem RETURNING do comprovante (member sem liberação não
       // o lê de volta); o shape nasce dos dados já validados.
       const attachmentId = randomUUID();
-      const originalName = sanitizeOriginalName(
-        input.originalName, mime);
-      const sha = sha256Hex(input.bytes);
+      const cleanName = sanitizeOriginalName(originalName, mime);
+      const sha = promoted ? promoted.sha256
+        : sha256Hex(input!.bytes);
+      const sizeBytes = promoted ? promoted.sizeBytes
+        : input!.bytes.length;
       await tx.query(
         `insert into public.sales_attachments(
            id, company_id, customer_id, sales_order_id,
@@ -579,14 +630,14 @@ export async function addSalesAttachment(
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [attachmentId, ctx.companyId, customerId,
           itemId || paymentId ? null : orderId, itemId, paymentId,
-          input.purpose, savedPath, originalName, mime,
-          input.bytes.length, sha, ctx.userId]);
+          purpose, savedPath, cleanName, mime,
+          sizeBytes, sha, ctx.userId]);
       const row = {
         id: attachmentId, customer_id: customerId,
         sales_order_id: itemId || paymentId ? null : orderId,
         sales_order_item_id: itemId, payment_id: paymentId,
-        purpose: input.purpose, original_name: originalName,
-        mime_type: mime, size_bytes: input.bytes.length,
+        purpose, original_name: cleanName,
+        mime_type: mime, size_bytes: sizeBytes,
         sha256: sha, uploaded_by: ctx.userId,
         created_at: now.toISOString(),
       };
@@ -594,21 +645,21 @@ export async function addSalesAttachment(
         const order = await requireOrderTx(tx, ctx, orderId);
         await insertEventTx(tx, ctx, orderId, "anexo_adicionado",
           order.status, order.status, {
-            summary: { attachmentId: row.id, purpose: input.purpose,
-              mimeType: mime, sizeBytes: input.bytes.length,
+            summary: { attachmentId: row.id, purpose,
+              mimeType: mime, sizeBytes,
               itemId, paymentId },
           });
       }
       await audit(tx, ctx, "create", "sales_attachments", row.id, {
-        purpose: input.purpose, mimeType: mime,
-        sizeBytes: input.bytes.length, salesOrderId: orderId,
+        purpose, mimeType: mime,
+        sizeBytes, salesOrderId: orderId,
         customerId, itemId, paymentId,
       });
       void now;
       return { attachment: shapeAttachment(row), role };
     });
   } catch (e) {
-    if (savedPath) removeAttachmentFile(savedPath);
+    if (savedPath && !promoted) removeAttachmentFile(savedPath);
     mapSalesDbError(e);
   }
 }

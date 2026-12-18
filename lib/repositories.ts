@@ -858,6 +858,18 @@ export async function addProductImage(db: Database, ctx: Ctx, productId: string,
       requireWrite(await roleOf(tx, ctx));
       const exists = await tx.query(`select id from public.products where company_id=$1 and id=$2 and deleted_at is null`, [ctx.companyId, productId]);
       if (!exists.rows.length) throw new ApiError(404, "nao_encontrado");
+      // 3.4: confirmação idempotente — mesmo caminho já
+      // vinculado devolve a linha, sem duplicar.
+      const priorId = (await tx.query(
+        `select app.find_file_row_by_storage_path($1,$2,$3) as id`,
+        [ctx.companyId, "product", img.storagePath])).rows[0] as any;
+      const prior = priorId?.id ? { id: priorId.id } : null;
+      if (prior) {
+        const row = await rereadRowTx(
+          tx, ctx, "product_images", prior.id);
+        const { storage_path: _p, ...safe } = row;
+        return safe;
+      }
       const count = Number((await tx.query<{ total: string }>(`select count(*) total from public.product_images_operational where company_id=$1 and product_id=$2 and deleted_at is null`, [ctx.companyId, productId])).rows[0].total);
       const inserted = (await tx.query(`insert into public.product_images(company_id,product_id,storage_path,alt_text,mime_type,size_bytes,sort_order,is_primary) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
         [ctx.companyId, productId, img.storagePath, img.altText ?? null, img.mimeType, img.sizeBytes, count, count === 0])).rows[0] as any;
