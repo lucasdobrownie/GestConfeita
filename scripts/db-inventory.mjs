@@ -48,6 +48,23 @@ export const APP_ROLES = [
 
 const SERVER_ROLES = ["app_server", "app_job"];
 
+// Exceções sem FORCE RLS (049), uma a uma:
+// company_members/analytics_settings são a base dos helpers
+// de papel/liberação (policy de dono chamando helper que lê
+// a própria tabela recursa); companies/storefront_settings/
+// storefront_slug_aliases são resolução de slug/logo e
+// criação de empresa pré-contexto. Compensação: dono
+// NOLOGIN, app_server sem membership em app_owner e definer
+// revisada. Fechar uma exceção exige atualizar esta lista e
+// a migration na mesma entrega.
+export const FORCE_RLS_EXCEPTIONS = [
+  "analytics_settings",
+  "companies",
+  "company_members",
+  "storefront_settings",
+  "storefront_slug_aliases",
+];
+
 const DESTRUCTIVE = ["TRUNCATE", "REFERENCES", "TRIGGER"];
 
 // Lista fechada A1 (migration 045): colunas sensíveis das 37
@@ -356,6 +373,14 @@ export async function collectInventory(client) {
       functionsApp: {
         execute: Number(fn.exec_app),
         executeTrigger: Number(fn.exec_trigger),
+        // Nomes executáveis (trava nomeia o excedente; anon só
+        // pode o helper booleano de escopo público da 049).
+        executeNames: (await q(
+          `select p.proname from pg_proc p
+           join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'app'
+             and has_function_privilege($1, p.oid, 'EXECUTE')
+           order by 1`, [role])).map((r) => r.proname),
       },
       schemaDb: sch,
     };
@@ -571,6 +596,21 @@ export async function collectInventory(client) {
        and p.prosrc ~ 'app\\.(user_id|company_id|actor_kind)'`,
   );
 
+  // 2.9 (049): FORCE por tabela + policy de dono.
+  const forceRls = await q(
+    `select c.relname as tbl, c.relforcerowsecurity as forced,
+       exists (select 1 from pg_policy p
+               where p.polrelid = c.oid
+                 and exists (select 1 from pg_roles r
+                             where r.oid = any (p.polroles)
+                               and r.rolname = 'app_owner'))
+         as owner_policy
+     from pg_class c
+     join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind = 'r'
+     order by 1`,
+  );
+
   return {
     settings,
     roles,
@@ -591,6 +631,7 @@ export async function collectInventory(client) {
     a1: { sensitive: a1Sensitive, views: a1Views },
     subetapa28: { fnExecute, counterGrants, couponLoja,
                   gucHelpers },
+    forceRls,
     maintainChecked: maintain,
   };
 }
@@ -664,10 +705,13 @@ export function evaluateGate(inv) {
           "é do app_server desde a migration 042)",
       );
     }
-    if (anon.functionsApp.execute > 0) {
+    const anonExtra = (anon.functionsApp.executeNames ?? [])
+      .filter((f) => f !== "owner_public_scope");
+    if (anonExtra.length > 0) {
       failures.push(
-        `anon executa ${anon.functionsApp.execute} função(ões) de app ` +
-          "(F9: EXECUTE público fechado na 042)",
+        `anon executa ${anonExtra.join(", ")} de app ` +
+          "(F9/049: só owner_public_scope, helper booleano da " +
+          "policy da vitrine, sem USAGE no schema)",
       );
     }
   }
@@ -918,6 +962,34 @@ export function evaluateGate(inv) {
       failures.push(
         `função app.${h.fn} lê GUC forjável app.* ` +
           "(043/2.8: identidade só de claims)");
+    }
+  }
+
+  // 2.9 (049): FORCE fora das exceções, policy de dono só
+  // nas forçadas. schema_migrations de public é histórico
+  // legado do cliente dev (warning acima), fora da regra.
+  for (const t of inv.forceRls ?? []) {
+    if (t.tbl === "schema_migrations") continue;
+    const exception = FORCE_RLS_EXCEPTIONS.includes(t.tbl);
+    if (!exception && !t.forced) {
+      failures.push(
+        `public.${t.tbl} sem FORCE ROW LEVEL SECURITY ` +
+          "(049: dono não ignora RLS fora das exceções)");
+    }
+    if (exception && t.forced) {
+      failures.push(
+        `public.${t.tbl} com FORCE mas na lista de exceções ` +
+          "(049: atualizar migration e lista na mesma entrega)");
+    }
+    if (!exception && t.forced && !t.owner_policy) {
+      failures.push(
+        `public.${t.tbl} forçada sem policy de dono ` +
+          "app_owner (049: definer/view quebraria ou bypass)");
+    }
+    if (exception && t.owner_policy) {
+      failures.push(
+        `public.${t.tbl} é exceção sem FORCE mas tem policy ` +
+          "de dono app_owner (049: exceção documentada)");
     }
   }
 

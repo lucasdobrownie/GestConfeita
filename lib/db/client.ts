@@ -95,7 +95,8 @@ export interface PgDbConfig {
 // complementar (046); o código lê pelas views/definer.
 // 2.8: definer/reserva/auditoria/cupom (047) + contadores
 // internalizados por trigger (048).
-export const EXPECTED_MIGRATION_HEAD = 48;
+// 2.9: FORCE RLS seletivo com policies de dono (049).
+export const EXPECTED_MIGRATION_HEAD = 49;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {
