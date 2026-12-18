@@ -36,7 +36,9 @@
     "migrate:orbe-sales": "NODE_ENV=development node --import tsx scripts/migrate-orbe-sales.ts",
     "migrate:orbe-finance": "NODE_ENV=development node --import tsx scripts/migrate-orbe-finance.ts",
     "migrate": "node scripts/migrate.mjs",
-    "db:inventory": "node scripts/db-inventory.mjs"
+    "db:inventory": "node scripts/db-inventory.mjs",
+    "storage:migrate": "node --import tsx scripts/storage-migrate.ts",
+    "storage:reconcile": "node --import tsx scripts/storage-reconcile.ts"
   },
   "version": "1.0.0"
 }
