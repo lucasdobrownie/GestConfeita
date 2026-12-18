@@ -171,6 +171,31 @@ GESTCONFEITA_PG_DISPOSABLE=1 e nome test/disposable, um alvo
 remoto descartável exige GESTCONFEITA_PG_ALLOW_REMOTE=1."
 fi
 
+# 4.1: mesma trava de alvo dos demais CLIs do operador, antes
+# de qualquer psql/migrador — oficial sempre recusado, ref
+# divergente/sem declaração também, e remoto sem TLS recusado.
+guard_err="$(node --input-type=module -e '
+import { assertSupabaseTarget } from "./scripts/supabase-target-guard.mjs";
+try {
+  const parsed = new URL(process.env.DATABASE_URL);
+  assertSupabaseTarget(parsed, process.env);
+  const host = (parsed.hostname || "").toLowerCase();
+  const isLocal = host === "" || host === "localhost" ||
+    host === "127.0.0.1" || host === "::1" ||
+    host.endsWith(".localhost");
+  const sslmode = parsed.searchParams.get("sslmode") || "";
+  if (!isLocal && !["require", "verify-ca", "verify-full"].includes(sslmode)) {
+    throw new Error(
+      "RECUSADO: alvo remoto sem sslmode=require/verify-*: " +
+      "roteiro de concorrência não conecta sem TLS. " +
+      "Nada foi conectado.");
+  }
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+' 2>&1)" || refuse "$guard_err"
+
 if ! command -v psql >/dev/null 2>&1; then
   refuse "psql não encontrado no PATH. Sem PostgreSQL real e
 psql não há prova de concorrência entre conexões (pendência
