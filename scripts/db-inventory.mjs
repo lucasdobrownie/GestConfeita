@@ -35,7 +35,9 @@
 
 import pg from "pg";
 import { pathToFileURL } from "node:url";
-import { assertSupabaseTarget } from "./supabase-target-guard.mjs";
+import {
+  assertSupabaseTarget, explicitPgSsl,
+} from "./supabase-target-guard.mjs";
 
 export const APP_ROLES = [
   "anon",
@@ -1296,6 +1298,7 @@ async function main() {
   }
   const client = new pg.Client({
     connectionString: url,
+    ssl: explicitPgSsl(target),
     application_name: "gestconfeita-db-inventory",
   });
   await client.connect();

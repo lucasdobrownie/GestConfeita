@@ -50,6 +50,23 @@
 // inteiro (ref declarado + TLS no chamador). Socket Unix
 // (?host=/caminho) segue local.
 //
+// TLS E AMBIENTE (auditoria complementar da 4.1): o `pg` lê
+// PGSSLMODE quando a URI não fixa ssl (connection-parameters:
+// config.ssl indefinido cai para o ambiente) e o libpq/psql
+// lê PGSSLMODE/PGSSL*/PGREQUIRESSL como padrão herdado.
+// Para alvo REMOTO, a URI validada é a única fonte da
+// política de TLS: qualquer PGSSLMODE/PGSSL/PGSSL*/
+// PGREQUIRESSL definido no ambiente recusa antes de
+// conectar (disable/prefer/allow enfraqueceriam ou criariam
+// ambiguidade entre clientes; PGSSLROOTCERT/PGSSLCERT
+// trocariam a âncora de confiança). NODE_TLS_REJECT_
+// UNAUTHORIZED=0 e NODE_EXTRA_CA_CERTS também recusam em
+// alvo remoto (pg/fetch do Node). Na URI, parâmetros ssl*
+// além de sslmode (sslcert/sslrootcert/...),
+// uselibpqcompat (sslmode=require viraria
+// rejectUnauthorized=false no pg) e dbname/password (desvio
+// de banco/credencial fora da autoridade) recusam sempre.
+//
 // Formatos reconhecidos:
 //   * API/Storage: https://<ref>.supabase.co
 //   * conexão direta: db.<ref>.supabase.co
@@ -169,6 +186,31 @@ export function effectivePostgresTarget(parsed, env = process.env) {
         "sslmode entre clientes; use só sslmode.",
     );
   }
+  // Parâmetros que enfraquecem/trocam o TLS ou desviam
+  // banco/credencial fora da autoridade validada.
+  for (const [key] of params) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith("ssl") && lower !== "sslmode") {
+      refuse(
+        `parâmetro ${key} na URI PostgreSQL altera o TLS ` +
+          "validado (certificado/âncora de confiança fora da " +
+          "política); use só sslmode=require/verify-*.",
+      );
+    }
+    if (lower === "uselibpqcompat") {
+      refuse(
+        "parâmetro uselibpqcompat na URI PostgreSQL " +
+          "enfraquece o sslmode no pg (require viraria sem " +
+          "verificação de certificado); não é aceito.",
+      );
+    }
+    if (lower === "dbname" || lower === "password") {
+      refuse(
+        `parâmetro ${key} na URI PostgreSQL desvia ` +
+          "banco/credencial para fora da autoridade validada.",
+      );
+    }
+  }
 
   const authorityHost = normalizeHost(parsed.hostname || "");
   let authorityUser = "";
@@ -243,6 +285,52 @@ export function effectivePostgresTarget(parsed, env = process.env) {
       "PGPORT definido no ambiente e URI sem porta: a porta " +
         "efetiva viria do ambiente, fora da URI validada.",
     );
+  }
+  const uriDatabase = (parsed.pathname || "").replace(/^\//, "");
+  if ((env.PGDATABASE || "").trim() !== "" && !uriDatabase) {
+    refuse(
+      "PGDATABASE definido no ambiente e URI sem banco: o " +
+        "banco efetivo viria do ambiente, fora da URI validada.",
+    );
+  }
+  if ((env.PGPASSWORD || "").trim() !== "" && !parsed.password) {
+    refuse(
+      "PGPASSWORD definido no ambiente e URI sem senha: a " +
+        "credencial efetiva viria do ambiente herdado.",
+    );
+  }
+
+  // TLS herdado do ambiente não enfraquece alvo remoto: a
+  // URI validada (sslmode) é a única fonte da política.
+  if (!isLocalHost(effectiveHost)) {
+    for (const key of Object.keys(env)) {
+      if ((key === "PGSSLMODE" || key === "PGREQUIRESSL" ||
+           key.startsWith("PGSSL")) &&
+          (env[key] || "").trim() !== "") {
+        refuse(
+          `${key} definido no ambiente pode enfraquecer ou ` +
+            "trocar o TLS do alvo remoto (disable/prefer/" +
+            "âncora de confiança herdada); limpe o ambiente " +
+            "do operador — o sslmode da URI validada manda.",
+        );
+      }
+    }
+    if (["0", "false"].includes(
+          (env.NODE_TLS_REJECT_UNAUTHORIZED || "").trim()
+            .toLowerCase())) {
+      refuse(
+        "NODE_TLS_REJECT_UNAUTHORIZED desligando a " +
+          "verificação de certificado enfraquece o TLS do " +
+          "alvo remoto; limpe o ambiente do operador.",
+      );
+    }
+    if ((env.NODE_EXTRA_CA_CERTS || "").trim() !== "") {
+      refuse(
+        "NODE_EXTRA_CA_CERTS definido no ambiente troca a " +
+          "âncora de confiança do TLS do alvo remoto; limpe " +
+          "o ambiente do operador.",
+      );
+    }
   }
 
   const refAuthority = refFromHostUser(authorityHost, authorityUser);
@@ -320,6 +408,29 @@ export function assertSupabaseTarget(parsed, env = process.env) {
     );
   }
 
+  // Alvo HTTPS remoto (API/Storage via fetch do Node): o
+  // ambiente não pode desligar a verificação de certificado
+  // nem trocar a âncora de confiança.
+  if (parsed.protocol === "https:" &&
+      !isLocalHost(normalizeHost(parsed.hostname || ""))) {
+    if (["0", "false"].includes(
+          (env.NODE_TLS_REJECT_UNAUTHORIZED || "").trim()
+            .toLowerCase())) {
+      refuse(
+        "NODE_TLS_REJECT_UNAUTHORIZED desligando a " +
+          "verificação de certificado enfraquece o TLS do " +
+          "alvo remoto; limpe o ambiente do operador.",
+      );
+    }
+    if ((env.NODE_EXTRA_CA_CERTS || "").trim() !== "") {
+      refuse(
+        "NODE_EXTRA_CA_CERTS definido no ambiente troca a " +
+          "âncora de confiança do TLS do alvo remoto; limpe " +
+          "o ambiente do operador.",
+      );
+    }
+  }
+
   const isPostgres = ["postgres:", "postgresql:"]
     .includes(parsed.protocol);
   const target = isPostgres
@@ -371,4 +482,19 @@ export function assertSupabaseTarget(parsed, env = process.env) {
     );
   }
   return { ...target, expected: expected || null };
+}
+
+/**
+ * TLS explícito para o cliente `pg` a partir do alvo já
+ * validado: sslmode forte na URI vira verificação de
+ * certificado explícita (nunca herdada de PGSSLMODE, que a
+ * trava recusa em alvo remoto). Sem sslmode forte, devolve
+ * undefined e o chamador já recusou remoto sem TLS (salvo
+ * opt-in explícito do migrador, sem ambiente herdado).
+ */
+export function explicitPgSsl(target) {
+  return ["require", "verify-ca", "verify-full"]
+    .includes(target?.sslmode || "")
+    ? { rejectUnauthorized: true }
+    : undefined;
 }

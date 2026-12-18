@@ -16,7 +16,9 @@ import {
   type BucketStore, type ExpectedFile, type InventoryProblem,
   type InventoryRow, type QuarantineRef,
 } from "../lib/storage/migration";
-import { assertSupabaseTarget } from "./supabase-target-guard.mjs";
+import {
+  assertSupabaseTarget, explicitPgSsl,
+} from "./supabase-target-guard.mjs";
 
 export interface CliOptions {
   diskRoot: string;
@@ -171,7 +173,9 @@ export async function loadInventoryDatabase(
       "GestConfeita: banco remoto exige sslmode=require|verify-*.");
   }
   const { default: pg } = await import("pg");
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client({
+    connectionString: url, ssl: explicitPgSsl(target),
+  });
   await client.connect();
   try {
     const where = companyId ? "where company_id = $1" : "";

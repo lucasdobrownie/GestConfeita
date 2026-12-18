@@ -56,7 +56,9 @@ import {
   formatGate,
   formatInventory,
 } from "./db-inventory.mjs";
-import { assertSupabaseTarget } from "./supabase-target-guard.mjs";
+import {
+  assertSupabaseTarget, explicitPgSsl,
+} from "./supabase-target-guard.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const HISTORY_SCHEMA = "gestconfeita";
@@ -533,6 +535,9 @@ export async function runMigrator({
   const migrations = loadMigrations(migrationsDir);
   const client = new pg.Client({
     connectionString: target.url,
+    // TLS explícito do alvo validado, nunca herdado de
+    // PGSSLMODE (a trava recusa o ambiente em alvo remoto).
+    ssl: explicitPgSsl(target),
     application_name: "gestconfeita-migrator",
   });
   const notices = [];

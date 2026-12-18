@@ -195,6 +195,16 @@ try {
 }
 ' 2>&1)" || refuse "$guard_err"
 
+# Defesa em profundidade: psql/libpq e o migrador filho não
+# herdam destino/TLS do ambiente — a URI validada acima é a
+# única fonte (a trava já recusou PG* conflitante em alvo
+# remoto; aqui o ambiente é saneado também para alvo local).
+unset PGHOST PGHOSTADDR PGSERVICE PGSERVICEFILE PGUSER \
+  PGPORT PGDATABASE PGPASSWORD PGSSLMODE PGSSL PGSSLCERT \
+  PGSSLKEY PGSSLROOTCERT PGSSLCRL PGSSLCRLDIR PGSSLSNI \
+  PGSSLNEGOTIATION PGREQUIRESSL NODE_TLS_REJECT_UNAUTHORIZED \
+  NODE_EXTRA_CA_CERTS
+
 if ! command -v psql >/dev/null 2>&1; then
   refuse "psql não encontrado no PATH. Sem PostgreSQL real e
 psql não há prova de concorrência entre conexões (pendência
