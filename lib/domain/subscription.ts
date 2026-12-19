@@ -28,7 +28,8 @@ export interface PlanDefinition {
 export const DEFAULT_PLANS: PlanDefinition[] = [
   { id: "essencial", name: "Essencial", priceCents: 2990, limits: {}, active: true },
   { id: "profissional", name: "Profissional", priceCents: 5990, limits: {}, active: true },
-  { id: "premium", name: "Premium", priceCents: 9990, limits: {}, active: true },
+  // Premium existe como configuração, indisponível até aprovação comercial.
+  { id: "premium", name: "Premium", priceCents: 9990, limits: {}, active: false },
 ];
 
 export const TRIAL_DAYS = 14;
