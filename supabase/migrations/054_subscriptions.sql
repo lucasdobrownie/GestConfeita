@@ -1,3 +1,5 @@
+set role app_owner;
+
 -- Etapa 8 (preparação): persistência de planos e assinaturas.
 -- NÃO aplicada em nenhum banco; aguarda gate do descartável e
 -- autorização específica. Segue o padrão das migrations 001-053:
@@ -33,6 +35,7 @@ create unique index if not exists company_subscriptions_trial_once
   where trial_started_at is not null;
 
 alter table public.plans enable row level security;
+alter table public.plans force row level security;
 alter table public.company_subscriptions enable row level security;
 alter table public.company_subscriptions force row level security;
 
@@ -47,7 +50,7 @@ create policy company_subscriptions_read on public.company_subscriptions
   using (exists (
     select 1 from public.company_members m
     where m.company_id = company_subscriptions.company_id
-      and m.user_id = auth.uid()
+      and m.user_id = app.current_user_id()
       and m.role in ('owner','admin')
   ));
 
@@ -56,3 +59,8 @@ insert into public.plans (id, name, price_cents, active) values
   ('profissional', 'Profissional', 5990, true),
   ('premium', 'Premium', 9990, false)
 on conflict (id) do nothing;
+
+grant select on public.plans to authenticated;
+grant select on public.company_subscriptions to authenticated;
+
+reset role;
