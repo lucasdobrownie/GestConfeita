@@ -1,0 +1,114 @@
+name: Desenvolvimento — testes funcionais PGlite
+
+on:
+  push:
+    branches: [desenvolvimento]
+    paths:
+      - "app/**"
+      - "components/**"
+      - "lib/**"
+      - "supabase/migrations/**"
+      - "supabase/seed-dev.sql"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "instrumentation.ts"
+      - ".github/workflows/dev-pglite-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gestconfeita-dev-pglite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validar-painel:
+    name: Testes + painel com banco local descartável
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: development
+      GESTCONFEITA_ENV: development
+      GESTCONFEITA_DB: memory
+      GESTCONFEITA_SEED_DEV: "1"
+    steps:
+      - name: Baixar código da branch
+        uses: actions/checkout@v4
+        with:
+          ref: desenvolvimento
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testes automatizados
+        run: npm test
+
+      - name: Verificar TypeScript
+        run: npm run typecheck
+
+      - name: Build de produção (sem iniciar banco)
+        run: npm run build
+        env:
+          NODE_ENV: production
+          GESTCONFEITA_ENV: ""
+
+      - name: Subir painel em desenvolvimento com PGlite em memória
+        shell: bash
+        run: |
+          set -euo pipefail
+          GESTCONFEITA_ENV=development GESTCONFEITA_DB=memory GESTCONFEITA_SEED_DEV=1 npm run dev > /tmp/gestconfeita-next.log 2>&1 &
+          echo $! > /tmp/gestconfeita-next.pid
+          ready=0
+          for attempt in $(seq 1 90); do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/painel || true)
+            if [ "$code" = "200" ]; then ready=1; break; fi
+            if [ "$code" = "500" ]; then
+              echo "O painel respondeu HTTP 500."
+              cat /tmp/gestconfeita-next.log
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "1" ]; then
+            echo "O painel não ficou pronto no prazo."
+            cat /tmp/gestconfeita-next.log
+            exit 1
+          fi
+
+      - name: Validar telas e APIs operacionais
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:3000
+          origin="$base"
+          for path in /painel /produtos /ingredientes /categorias /fornecedores /receitas; do
+            code=$(curl -sS -o /tmp/gestconfeita-page.html -w '%{http_code}' "$base$path")
+            echo "$path -> HTTP $code"
+            test "$code" = "200"
+          done
+          for path in /api/products /api/ingredients /api/categories /api/suppliers /api/recipes; do
+            code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-api.json -w '%{http_code}' "$base$path")
+            echo "$path -> HTTP $code"
+            if [ "$code" != "200" ]; then cat /tmp/gestconfeita-api.json; exit 1; fi
+            node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync("/tmp/gestconfeita-api.json","utf8"));if(!Array.isArray(d.items)||typeof d.total!=="number")process.exit(1)'
+          done
+
+      - name: Encerrar servidor local
+        if: always()
+        run: |
+          if [ -f /tmp/gestconfeita-next.pid ]; then
+            kill "$(cat /tmp/gestconfeita-next.pid)" 2>/dev/null || true
+          fi
+
+      - name: Exibir log em caso de falha
+        if: failure()
+        run: cat /tmp/gestconfeita-next.log 2>/dev/null || true
