@@ -28,4 +28,8 @@ alter table public.commercial_approvals enable row level security;
 alter table public.commercial_approvals force row level security;
 -- Sem policies: somente o servidor opera.
 
+create policy owner_select on public.commercial_approvals for select to app_owner using (app.owner_bootstrap_scope());
+create policy owner_insert on public.commercial_approvals for insert to app_owner with check (app.owner_bootstrap_scope());
+create policy owner_update on public.commercial_approvals for update to app_owner using (app.owner_bootstrap_scope()) with check (app.owner_bootstrap_scope());
+
 reset role;
