@@ -61,7 +61,7 @@ before(async () => {
 });
 after(async () => { await db.close(); });
 
-test("049/052: FORCE em 117 tabelas, exceções exatas sem policy de dono",
+test("schema atual: FORCE RLS em todas as tabelas protegidas, exceções exatas",
   async () => {
     const rows = await admin(
       `select c.relname tbl, c.relforcerowsecurity forced,
@@ -76,11 +76,12 @@ test("049/052: FORCE em 117 tabelas, exceções exatas sem policy de dono",
        where n.nspname = 'public' and c.relkind = 'r'
          and c.relname <> 'schema_migrations'
        order by 1`);
-    assert.equal(rows.length, 122); // 052: + storage_upload_quarantine (FORCE)
+    // Inclui as quatro tabelas comerciais adicionadas após 052.
+    assert.equal(rows.length, 126);
     assert.deepEqual(
       rows.filter((r) => !r.forced).map((r) => r.tbl),
       [...EXCEPTIONS].sort());
-    assert.equal(rows.filter((r) => r.forced).length, 117);
+    assert.equal(rows.filter((r) => r.forced).length, 121);
     assert.ok(rows.filter((r) => r.forced)
       .every((r) => r.owner_policy));
     assert.ok(rows.filter((r) => !r.forced)
