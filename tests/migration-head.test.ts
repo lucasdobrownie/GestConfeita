@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EXPECTED_MIGRATION_HEAD } from "../lib/db/client";
 
-test("head esperado é 55, alinhado à migration 054", () => {
+test("head esperado é 55, alinhado à migration 055", () => {
   assert.equal(EXPECTED_MIGRATION_HEAD, 55);
 });
 
