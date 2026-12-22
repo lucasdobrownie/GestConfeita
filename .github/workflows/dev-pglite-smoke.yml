@@ -363,11 +363,11 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-order-payment.json -o /tmp/gestconfeita-order-payment-response.json -w '%{http_code}' "$base/api/sales/orders/$order_id/payments")
           echo "POST /api/sales/orders/[id]/payments (sinal) -> HTTP $code"
           test "$code" = "201"
-          node -e 'const d=require("/tmp/gestconfeita-order-payment-response.json");if(!d.id||d.kind!=="sinal"||d.amount!==50)process.exit(1)'
+          node -e 'const d=require("/tmp/gestconfeita-order-payment-response.json");if(!d.payment?.id||d.payment.kind!=="sinal"||d.payment.amount!==50||d.order?.status!=="confirmado")process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-order-detail.json -w '%{http_code}' "$base/api/sales/orders/$order_id")
           echo "GET /api/sales/orders/[id] -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-order-detail.json");if(d.id!==process.env.ORDER_ID||d.documentKind!=="encomenda"||d.depositPendingAmount!==0)process.exit(1)' ORDER_ID="$order_id"
+          ORDER_ID="$order_id" node -e 'const d=require("/tmp/gestconfeita-order-detail.json");if(d.id!==process.env.ORDER_ID||d.documentKind!=="encomenda"||d.depositPendingAmount!==0)process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-customer-deleted.json -w '%{http_code}' "$base/api/customers/$customer_id")
           echo "DELETE /api/customers/[id] -> HTTP $code"
           test "$code" = "200"
