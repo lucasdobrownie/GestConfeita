@@ -12,9 +12,17 @@ import { ApiError } from "@/lib/validation";
  * (variável de ambiente), nunca do cliente; sem configuração,
  * ninguém é administrador da plataforma.
  */
+const SEAL = Symbol("platform-admin");
 export interface PlatformAdminIdentity {
   userId: string;
   email: string | null;
+  readonly [SEAL]: true;
+}
+export function isSealedPlatformAdmin(
+  v: unknown,
+): v is PlatformAdminIdentity {
+  return typeof v === "object" && v !== null &&
+    (v as Record<symbol, unknown>)[SEAL] === true;
 }
 
 export function isPlatformAdminUser(
@@ -37,5 +45,5 @@ export async function requirePlatformAdmin(
     throw new ApiError(403, "sem_permissao",
       "Somente administrador da plataforma.");
   }
-  return { userId: user.userId, email: user.email };
+  return { userId: user.userId, email: user.email, [SEAL]: true };
 }
