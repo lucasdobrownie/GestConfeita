@@ -170,6 +170,116 @@ jobs:
           test "$code" = "200"
           PRODUCT_ID="$product_id" node -e 'const d=require("/tmp/gestconfeita-product-list.json");if(d.items.some(x=>x.id===process.env.PRODUCT_ID))process.exit(1)'
 
+
+          # Ingrediente: cadastro, edição e exclusão no banco descartável.
+          cat > /tmp/gestconfeita-ingredient.json <<'JSON'
+          {
+            "name": "Ingrediente smoke PGlite",
+            "kind": "ingrediente",
+            "baseUnitCode": "g",
+            "isActive": true
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-ingredient.json -o /tmp/gestconfeita-ingredient-response.json -w '%{http_code}' "$base/api/ingredients")
+          echo "POST /api/ingredients -> HTTP $code"
+          test "$code" = "201"
+          ingredient_id=$(node -e 'const d=require("/tmp/gestconfeita-ingredient-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          cat > /tmp/gestconfeita-ingredient-update.json <<'JSON'
+          {
+            "name": "Ingrediente smoke PGlite editado",
+            "kind": "ingrediente",
+            "baseUnitCode": "kg",
+            "isActive": true
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PUT --data-binary @/tmp/gestconfeita-ingredient-update.json -o /tmp/gestconfeita-ingredient-updated.json -w '%{http_code}' "$base/api/ingredients/$ingredient_id")
+          echo "PUT /api/ingredients/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-ingredient-updated.json");if(d.name!=="Ingrediente smoke PGlite editado"||d.base_unit_code!=="kg")process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-ingredient-deleted.json -w '%{http_code}' "$base/api/ingredients/$ingredient_id")
+          echo "DELETE /api/ingredients/[id] -> HTTP $code"
+          test "$code" = "200"
+
+          # Fornecedor: cadastro, edição e exclusão.
+          cat > /tmp/gestconfeita-supplier.json <<'JSON'
+          {
+            "name": "Fornecedor smoke PGlite",
+            "personType": "juridica",
+            "addressCity": "Recife",
+            "addressState": "PE",
+            "isActive": true,
+            "contacts": [{ "name": "Contato Smoke", "phone": "81999990000", "isPrimary": true }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-supplier.json -o /tmp/gestconfeita-supplier-response.json -w '%{http_code}' "$base/api/suppliers")
+          echo "POST /api/suppliers -> HTTP $code"
+          test "$code" = "201"
+          supplier_id=$(node -e 'const d=require("/tmp/gestconfeita-supplier-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          cat > /tmp/gestconfeita-supplier-update.json <<'JSON'
+          {
+            "name": "Fornecedor smoke PGlite editado",
+            "personType": "juridica",
+            "addressCity": "Olinda",
+            "addressState": "PE",
+            "isActive": true,
+            "contacts": [{ "name": "Contato Atualizado", "phone": "81999990001", "isPrimary": true }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PUT --data-binary @/tmp/gestconfeita-supplier-update.json -o /tmp/gestconfeita-supplier-updated.json -w '%{http_code}' "$base/api/suppliers/$supplier_id")
+          echo "PUT /api/suppliers/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-supplier-updated.json");if(d.name!=="Fornecedor smoke PGlite editado")process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-supplier-deleted.json -w '%{http_code}' "$base/api/suppliers/$supplier_id")
+          echo "DELETE /api/suppliers/[id] -> HTTP $code"
+          test "$code" = "200"
+
+          # Ficha técnica: cria ingrediente de apoio e valida criar/editar/excluir receita.
+          cat > /tmp/gestconfeita-recipe-ingredient.json <<'JSON'
+          {
+            "name": "Ingrediente base receita smoke",
+            "kind": "ingrediente",
+            "baseUnitCode": "g",
+            "isActive": true
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-recipe-ingredient.json -o /tmp/gestconfeita-recipe-ingredient-response.json -w '%{http_code}' "$base/api/ingredients")
+          echo "POST /api/ingredients (apoio receita) -> HTTP $code"
+          test "$code" = "201"
+          recipe_ingredient_id=$(node -e 'const d=require("/tmp/gestconfeita-recipe-ingredient-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          cat > /tmp/gestconfeita-recipe.json <<JSON
+          {
+            "name": "Ficha técnica smoke PGlite",
+            "purpose": "final",
+            "yieldQty": 10,
+            "yieldUnitCode": "un",
+            "sections": [{
+              "kind": "massa",
+              "title": "Base",
+              "items": [{
+                "type": "ingrediente",
+                "ingredientId": "$recipe_ingredient_id",
+                "qty": 500,
+                "unitCode": "g"
+              }]
+            }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-recipe.json -o /tmp/gestconfeita-recipe-response.json -w '%{http_code}' "$base/api/recipes")
+          echo "POST /api/recipes -> HTTP $code"
+          test "$code" = "201"
+          recipe_id=$(node -e 'const d=require("/tmp/gestconfeita-recipe-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync("/tmp/gestconfeita-recipe.json","utf8"));d.name="Ficha técnica smoke PGlite editada";d.notes="Edição smoke";fs.writeFileSync("/tmp/gestconfeita-recipe-update.json",JSON.stringify(d))'
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PUT --data-binary @/tmp/gestconfeita-recipe-update.json -o /tmp/gestconfeita-recipe-updated.json -w '%{http_code}' "$base/api/recipes/$recipe_id")
+          echo "PUT /api/recipes/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-recipe-updated.json");if(d.name!=="Ficha técnica smoke PGlite editada")process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-recipe-deleted.json -w '%{http_code}' "$base/api/recipes/$recipe_id")
+          echo "DELETE /api/recipes/[id] -> HTTP $code"
+          test "$code" = "200"
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-recipe-ingredient-deleted.json -w '%{http_code}' "$base/api/ingredients/$recipe_ingredient_id")
+          echo "DELETE ingrediente de apoio -> HTTP $code"
+          test "$code" = "200"
+
       - name: Encerrar servidor local
         if: always()
         run: |
