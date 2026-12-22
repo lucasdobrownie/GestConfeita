@@ -1,3 +1,5 @@
+set role app_owner;
+
 -- Administração comercial dos planos: auditoria.
 -- Preparada, NÃO aplicada. Escrita em plans continua sem policy
 -- para authenticated: somente serviço de servidor do
@@ -15,3 +17,5 @@ create table if not exists public.plan_audit_log (
 alter table public.plan_audit_log enable row level security;
 alter table public.plan_audit_log force row level security;
 -- Sem policies: leitura/escrita só pelo servidor.
+
+reset role;
