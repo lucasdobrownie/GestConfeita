@@ -311,7 +311,7 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-customer-detail.json -w '%{http_code}' "$base/api/customers/$customer_id")
           echo "GET /api/customers/[id] -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-customer-detail.json");if(d.id!==process.env.CUSTOMER_ID)process.exit(1)' CUSTOMER_ID="$customer_id"
+          CUSTOMER_ID="$customer_id" node -e 'const d=require("/tmp/gestconfeita-customer-detail.json");if(d.id!==process.env.CUSTOMER_ID)process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-customer-list.json -w '%{http_code}' "$base/api/customers?q=Cliente%20smoke%20PGlite%20editado")
           echo "GET /api/customers (busca) -> HTTP $code"
           test "$code" = "200"
