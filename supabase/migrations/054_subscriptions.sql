@@ -34,6 +34,12 @@ create unique index if not exists company_subscriptions_trial_once
   on public.company_subscriptions (company_id)
   where trial_started_at is not null;
 
+insert into public.plans (id, name, price_cents, active) values
+  ('essencial', 'Essencial', 2990, true),
+  ('profissional', 'Profissional', 5990, true),
+  ('premium', 'Premium', 9990, false)
+on conflict (id) do nothing;
+
 alter table public.plans enable row level security;
 alter table public.plans force row level security;
 alter table public.company_subscriptions enable row level security;
@@ -53,12 +59,6 @@ create policy company_subscriptions_read on public.company_subscriptions
       and m.user_id = app.current_user_id()
       and m.role in ('owner','admin')
   ));
-
-insert into public.plans (id, name, price_cents, active) values
-  ('essencial', 'Essencial', 2990, true),
-  ('profissional', 'Profissional', 5990, true),
-  ('premium', 'Premium', 9990, false)
-on conflict (id) do nothing;
 
 grant select on public.plans to authenticated;
 grant select on public.company_subscriptions to authenticated;
