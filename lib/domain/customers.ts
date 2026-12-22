@@ -133,9 +133,13 @@ export function contactDuplicateGroup(kind: ContactKind): string {
 // ------------------------------------------------------------ documento
 /** Máscara para listas (plano §3.7): CPF ***.***.123-** · CNPJ **.***.***​/0001-**. */
 export function maskDocument(
-  digits: string | null | undefined,
+  document: string | null | undefined,
 ): string | null {
-  if (!digits) return null;
+  if (!document) return null;
+  // Views operacionais podem devolver o documento já formatado.
+  // Normalize antes de decidir CPF/CNPJ para não confundir CPF
+  // formatado (14 caracteres) com CNPJ numérico.
+  const digits = document.replace(/\\D/g, "");
   if (digits.length === 11) return `***.***.${digits.slice(6, 9)}-**`;
   if (digits.length === 14) {
     return `**.***.***/${digits.slice(8, 12)}-**`;
