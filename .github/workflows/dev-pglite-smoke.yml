@@ -374,6 +374,30 @@ jobs:
           echo "GET /api/production/demands (gerada pelo sinal) -> HTTP $code"
           test "$code" = "200"
           ORDER_ID="$order_id" node -e 'const d=require("/tmp/gestconfeita-production-demands-before-sync.json");const matches=d.items.filter(x=>x.salesOrderId===process.env.ORDER_ID);if(matches.length!==1||matches[0].name!=="Bolo de teste operacional"||Number(matches[0].qtyRequired)!==1)process.exit(1)'
+          # Aloca a demanda em uma ordem executável; retry com a mesma
+          # chave e payload deve devolver a mesma ordem sem duplicar.
+          demand_id=$(ORDER_ID="$order_id" node -e 'const d=require("/tmp/gestconfeita-production-demands-before-sync.json");const x=d.items.find(i=>i.salesOrderId===process.env.ORDER_ID);if(!x)process.exit(1);process.stdout.write(x.id)')
+          cat > /tmp/gestconfeita-production-order-create.json <<JSON
+          {
+            "idempotencyKey": "smoke-ordem-producao-01",
+            "allocations": [{ "demandId": "$demand_id" }],
+            "splitInto": 1,
+            "batchIncrement": "exato",
+            "notes": "Ordem temporária do smoke PGlite."
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-order-create.json -o /tmp/gestconfeita-production-order-create-response.json -w '%{http_code}' "$base/api/production/orders")
+          echo "POST /api/production/orders (alocar demanda) -> HTTP $code"
+          test "$code" = "201"
+          production_order_id=$(node -e 'const d=require("/tmp/gestconfeita-production-order-create-response.json");if(!Array.isArray(d.items)||d.items.length!==1||!d.items[0].id||d.items[0].status!=="planejada"||Number(d.items[0].qtyAllocatedTotal)!==1)process.exit(1);process.stdout.write(d.items[0].id)')
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-order-detail.json -w '%{http_code}' "$base/api/production/orders/$production_order_id")
+          echo "GET /api/production/orders/[id] -> HTTP $code"
+          test "$code" = "200"
+          PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-order-detail.json");if(d.id!==process.env.PRODUCTION_ORDER_ID||d.status!=="planejada"||d.allocations?.length!==1||Number(d.allocations[0].qtyAllocated)!==1)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-order-create.json -o /tmp/gestconfeita-production-order-replay.json -w '%{http_code}' "$base/api/production/orders")
+          echo "POST /api/production/orders (repetição idempotente) -> HTTP $code"
+          test "$code" = "200"
+          PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-order-replay.json");if(!d.replayed||d.items?.length!==1||d.items[0].id!==process.env.PRODUCTION_ORDER_ID)process.exit(1)'
 
           # O sync manual deve reconhecer a demanda existente sem duplicá-la.
           cat > /tmp/gestconfeita-production-sync.json <<JSON
