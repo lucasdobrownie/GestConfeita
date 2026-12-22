@@ -102,6 +102,45 @@ jobs:
             node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync("/tmp/gestconfeita-api.json","utf8"));if(!Array.isArray(d.items)||typeof d.total!=="number")process.exit(1)'
           done
 
+          # Exercita o ciclo real de cadastro de produto no banco PGlite:
+          # criar, consultar, editar e excluir (sem tocar no Supabase).
+          cat > /tmp/gestconfeita-product.json <<'JSON'
+          {
+            "name": "Produto smoke PGlite",
+            "status": "rascunho",
+            "productType": "produzido",
+            "description": "Registro temporário criado pelo smoke test.",
+            "flavors": ["Brigadeiro"],
+            "variants": [{ "name": "Padrão", "sku": "SMOKE-PGLITE", "isActive": true }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-product.json -o /tmp/gestconfeita-product-response.json -w '%{http_code}' "$base/api/products")
+          echo "POST /api/products -> HTTP $code"
+          test "$code" = "201"
+          product_id=$(node -e 'const d=require("/tmp/gestconfeita-product-response.json");if(!d.id||!Array.isArray(d.variants)||!d.variants[0]?.id)process.exit(1);process.stdout.write(d.id)')
+          variant_id=$(node -e 'const d=require("/tmp/gestconfeita-product-response.json");process.stdout.write(d.variants[0].id)')
+          cat > /tmp/gestconfeita-product-update.json <<JSON
+          {
+            "name": "Produto smoke PGlite editado",
+            "status": "ativo",
+            "productType": "produzido",
+            "description": "Edição validada pelo smoke test.",
+            "flavors": ["Ninho"],
+            "variants": [{ "id": "$variant_id", "name": "Padrão atualizado", "sku": "SMOKE-PGLITE", "isActive": true }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PUT --data-binary @/tmp/gestconfeita-product-update.json -o /tmp/gestconfeita-product-updated.json -w '%{http_code}' "$base/api/products/$product_id")
+          echo "PUT /api/products/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-product-updated.json");if(d.name!=="Produto smoke PGlite editado"||d.status!=="ativo"||d.flavors?.[0]?.name!=="Ninho"||d.variants?.[0]?.name!=="Padrão atualizado")process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-product-deleted.json -w '%{http_code}' "$base/api/products/$product_id")
+          echo "DELETE /api/products/[id] -> HTTP $code"
+          test "$code" = "200"
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-product-list.json -w '%{http_code}' "$base/api/products?q=Produto%20smoke%20PGlite%20editado")
+          echo "GET /api/products (após exclusão) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-product-list.json");if(d.items.some(x=>x.id===process.env.PRODUCT_ID))process.exit(1)' PRODUCT_ID="$product_id"
+
       - name: Encerrar servidor local
         if: always()
         run: |
