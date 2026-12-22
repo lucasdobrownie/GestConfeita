@@ -100,7 +100,7 @@ export interface PgDbConfig {
 // 3.3: metadados de arquivo (050) + buckets/políticas (051).
 // 3.4: registro de upload via quarentena (052).
 // 3.5: auditoria de download + vitrine anon estreita (053).
-export const EXPECTED_MIGRATION_HEAD = 54;
+export const EXPECTED_MIGRATION_HEAD = 55;
 
 export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConfig {
   for (const key of ["DEV_USER_ID", "DEV_COMPANY_ID", "GESTCONFEITA_SEED_DEV"]) {
