@@ -102,6 +102,35 @@ jobs:
             node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync("/tmp/gestconfeita-api.json","utf8"));if(!Array.isArray(d.items)||typeof d.total!=="number")process.exit(1)'
           done
 
+          # Exercita o CRUD de categorias no banco descartável.
+          cat > /tmp/gestconfeita-category.json <<'JSON'
+          {
+            "scope": "produto",
+            "name": "Categoria smoke PGlite",
+            "sortOrder": 77,
+            "isActive": true
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-category.json -o /tmp/gestconfeita-category-response.json -w '%{http_code}' "$base/api/categories")
+          echo "POST /api/categories -> HTTP $code"
+          test "$code" = "201"
+          category_id=$(node -e 'const d=require("/tmp/gestconfeita-category-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          cat > /tmp/gestconfeita-category-update.json <<'JSON'
+          {
+            "scope": "produto",
+            "name": "Categoria smoke PGlite editada",
+            "sortOrder": 78,
+            "isActive": true
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PUT --data-binary @/tmp/gestconfeita-category-update.json -o /tmp/gestconfeita-category-updated.json -w '%{http_code}' "$base/api/categories/$category_id")
+          echo "PUT /api/categories/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-category-updated.json");if(d.name!=="Categoria smoke PGlite editada"||d.sort_order!==78)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-category-deleted.json -w '%{http_code}' "$base/api/categories/$category_id")
+          echo "DELETE /api/categories/[id] -> HTTP $code"
+          test "$code" = "200"
+
           # Exercita o ciclo real de cadastro de produto no banco PGlite:
           # criar, consultar, editar e excluir (sem tocar no Supabase).
           cat > /tmp/gestconfeita-product.json <<'JSON'
