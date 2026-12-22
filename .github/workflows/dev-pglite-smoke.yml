@@ -276,9 +276,11 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-recipe-deleted.json -w '%{http_code}' "$base/api/recipes/$recipe_id")
           echo "DELETE /api/recipes/[id] -> HTTP $code"
           test "$code" = "200"
+          # O ingrediente fica referenciado pelo histórico/versionamento da ficha:
+          # a exclusão deve ser bloqueada, preservando a integridade do custo histórico.
           code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-recipe-ingredient-deleted.json -w '%{http_code}' "$base/api/ingredients/$recipe_ingredient_id")
-          echo "DELETE ingrediente de apoio -> HTTP $code"
-          test "$code" = "200"
+          echo "DELETE ingrediente referenciado por ficha técnica -> HTTP $code (esperado 409)"
+          test "$code" = "409"
 
       - name: Encerrar servidor local
         if: always()
