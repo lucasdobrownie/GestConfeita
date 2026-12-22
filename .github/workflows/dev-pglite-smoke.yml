@@ -405,7 +405,7 @@ jobs:
           echo "GET /api/stock/items (Chocolate do seed) -> HTTP $code"
           test "$code" = "200"
           stock_item_id=$(node -e 'const d=require("/tmp/gestconfeita-stock-item.json");const x=d.items.find(i=>i.name.includes("Chocolate"));if(!x||x.baseUnitCode!=="g"||!x.trackStock)process.exit(1);process.stdout.write(x.id)')
-          before_qty=$(node -e 'const d=require("/tmp/gestconfeita-stock-item.json");const x=d.items.find(i=>i.id===process.env.STOCK_ITEM_ID);process.stdout.write(String(x.qtyOnHand))' STOCK_ITEM_ID="$stock_item_id")
+          before_qty=$(STOCK_ITEM_ID="$stock_item_id" node -e 'const d=require("/tmp/gestconfeita-stock-item.json");const x=d.items.find(i=>i.id===process.env.STOCK_ITEM_ID);if(!x)process.exit(1);process.stdout.write(String(x.qtyOnHand))')
 
           cat > /tmp/gestconfeita-purchase-supplier.json <<'JSON'
           {
