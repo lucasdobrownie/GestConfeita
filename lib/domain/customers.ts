@@ -136,9 +136,15 @@ export function maskDocument(
   document: string | null | undefined,
 ): string | null {
   if (!document) return null;
-  // Views operacionais podem devolver o documento já formatado.
-  // Normalize antes de decidir CPF/CNPJ para não confundir CPF
-  // formatado (14 caracteres) com CNPJ numérico.
+  // A view operacional já entrega o documento parcialmente mascarado
+  // para papéis sem acesso a dados pessoais. Preserve essa máscara:
+  // não há dígitos suficientes para reconstruir o tipo com segurança.
+  if (/^\*{3}\.\*{3}\.\d{3}-\*{2}$/.test(document)
+      || /^\*{2}\.\*{3}\.\*{3}\/\d{4}-\*{2}$/.test(document)) {
+    return document;
+  }
+  // Normalize antes de decidir CPF/CNPJ para aceitar documentos
+  // completos em formato numérico ou pontuado.
   const digits = document.replace(/\D/g, "");
   if (digits.length === 11) return `***.***.${digits.slice(6, 9)}-**`;
   if (digits.length === 14) {
