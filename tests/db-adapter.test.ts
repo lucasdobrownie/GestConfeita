@@ -134,13 +134,21 @@ test("modo development sem NODE_ENV explícito continua recusando o PGlite", () 
 });
 
 test("getDb em preview sem Auth recusa sem servir PGlite nem singleton dev", async () => {
-  const keys = ["GESTCONFEITA_ENV", "NODE_ENV", "DATABASE_URL", "GESTCONFEITA_DB"];
+  const keys = [
+    "GESTCONFEITA_ENV", "NODE_ENV", "DATABASE_URL", "GESTCONFEITA_DB",
+    "GESTCONFEITA_SEED_DEV", "DEV_USER_ID", "DEV_COMPANY_ID",
+  ];
   const saved = new Map(keys.map((k) => [k, process.env[k]]));
   try {
     await __resetDbForTests();
     process.env.GESTCONFEITA_ENV = "preview";
     (process.env as Record<string,string>).NODE_ENV = "production";
     process.env.DATABASE_URL = VALID_REMOTE.DATABASE_URL;
+    // O workflow de smoke injeta seed/identidade de desenvolvimento
+    // globalmente; removê-las neste caso isola o gate específico de Auth.
+    delete process.env.GESTCONFEITA_SEED_DEV;
+    delete process.env.DEV_USER_ID;
+    delete process.env.DEV_COMPANY_ID;
     assert.throws(() => getDb(), /Auth real é obrigatório/);
   } finally {
     for (const [k, v] of saved) {
