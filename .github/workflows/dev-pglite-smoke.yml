@@ -90,12 +90,12 @@ jobs:
           set -euo pipefail
           base=http://127.0.0.1:3000
           origin="$base"
-          for path in /painel /produtos /ingredientes /categorias /fornecedores /receitas; do
+          for path in /painel /produtos /ingredientes /categorias /fornecedores /receitas /clientes /orcamentos /estoque /producao /compras /financeiro; do
             code=$(curl -sS -o /tmp/gestconfeita-page.html -w '%{http_code}' "$base$path")
             echo "$path -> HTTP $code"
             test "$code" = "200"
           done
-          for path in /api/products /api/ingredients /api/categories /api/suppliers /api/recipes; do
+          for path in /api/products /api/ingredients /api/categories /api/suppliers /api/recipes /api/customers /api/sales/orders /api/stock/items; do
             code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-api.json -w '%{http_code}' "$base$path")
             echo "$path -> HTTP $code"
             if [ "$code" != "200" ]; then cat /tmp/gestconfeita-api.json; exit 1; fi
