@@ -89,7 +89,9 @@ test("domínio: e-mail, máscara de documento, tags e aniversário", () => {
     { valid: true, normalized: "maria@exemplo.com" });
   assert.equal(normalizeEmail("sem-arroba.com").valid, false);
   assert.equal(maskDocument("52998224725"), "***.***.247-**");
+  assert.equal(maskDocument("529.982.247-25"), "***.***.247-**");
   assert.equal(maskDocument("11222333000181"), "**.***.***/0001-**");
+  assert.equal(maskDocument("11.222.333/0001-81"), "**.***.***/0001-**");
   assert.deepEqual(normalizeTags([" VIP ", "vip", "", "Casamento"]),
     ["VIP", "Casamento"]);
   // Sem ano: 29/02 é aceito; com ano, só bissexto.
