@@ -22,14 +22,12 @@
   "engines": {
     "node": ">=22.5"
   },
-  "name": "gestconfeita",
-  "private": true,
   "scripts": {
     "build": "next build",
     "dev": "next dev --hostname 127.0.0.1 --port 3000",
     "migrate:orbe": "NODE_ENV=development node scripts/migrate-orbe.mjs",
     "start": "next start --hostname 127.0.0.1 --port 3000",
-    "test": "NODE_ENV=test node --import tsx --test tests/*.test.ts",
+    "test": "NODE_ENV=test node --import tsx --test --test-concurrency=1 tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "migrate:orbe-recipes": "NODE_ENV=development node --import tsx scripts/migrate-orbe-recipes.ts",
     "migrate:orbe-stock": "NODE_ENV=development node --import tsx scripts/migrate-orbe-stock.ts",
@@ -42,5 +40,7 @@
     "storage:purge": "node --import tsx scripts/storage-purge.ts",
     "storage:restore": "node --import tsx scripts/storage-restore.ts"
   },
+  "name": "gestconfeita",
+  "private": true,
   "version": "1.0.0"
 }
