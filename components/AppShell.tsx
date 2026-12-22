@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadViaQuarantine } from "@/components/upload-client";
 import { SignedImage } from "@/components/SignedImage";
 
@@ -42,16 +42,30 @@ export default function AppShell({ section }: { section: Section }) {
   const [categories, setCategories] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const loadRequest = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++loadRequest.current;
     setLoading(true);
+    setErr("");
     try {
       const d = await api(`/api/${section}?q=${encodeURIComponent(q)}&page=${page}&pageSize=20`);
-      setItems(d.items); setTotal(d.total);
-    } catch (e: any) { setErr(e.message); }
-    setLoading(false);
+      if (requestId !== loadRequest.current) return;
+      setItems(Array.isArray(d.items) ? d.items : []);
+      setTotal(Number.isFinite(d.total) ? d.total : 0);
+    } catch (e: any) {
+      if (requestId !== loadRequest.current) return;
+      setItems([]);
+      setTotal(0);
+      setErr(e.message || "Não foi possível carregar os registros.");
+    } finally {
+      if (requestId === loadRequest.current) setLoading(false);
+    }
   }, [section, q, page]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    return () => { loadRequest.current += 1; };
+  }, [load]);
   useEffect(() => {
     api(`/api/categories?pageSize=100`).then((d) => setCategories(d.items)).catch(() => {});
     api(`/api/suppliers?pageSize=100`).then((d) => setSuppliers(d.items)).catch(() => {});
