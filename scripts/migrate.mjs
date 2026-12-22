@@ -251,7 +251,7 @@ export function resolveStorageBucketPrefix(env = process.env) {
   return prefix;
 }
 
-export function resolveTarget(env = process.env) {
+export function resolveTarget(env = process.env, mode = "") {
   const url = env.MIGRATION_DATABASE_URL || env.DATABASE_URL || "";
   if (!url) {
     throw new Error(
@@ -272,7 +272,7 @@ export function resolveTarget(env = process.env) {
   // 4.1 (host efetivo): alvo conferido pelo destino que o
   // cliente realmente usará (query vence a autoridade no
   // pg/libpq); oficial sempre recusado, divergência também.
-  const target = assertSupabaseTarget(parsed, env);
+  const target = assertSupabaseTarget(parsed, env, mode);
   const port = target.effectivePort || "5432";
   if (
     port === "6543" &&
@@ -530,7 +530,7 @@ export async function runMigrator({
   idleTimeoutMs = 60_000,
   log = console.log,
 } = {}) {
-  const target = resolveTarget(env);
+  const target = resolveTarget(env, mode);
   const storageBucketPrefix = resolveStorageBucketPrefix(env);
   const migrations = loadMigrations(migrationsDir);
   const client = new pg.Client({
