@@ -54,10 +54,10 @@ export async function listPlansProtected(
 
 export async function registerCommercialApproval(
   admin: unknown, planId: string, reason: string,
-  store: ApprovalStore | null,
-): Promise<CommercialApproval> {
+  ): Promise<CommercialApproval> {
   const sealed = assertSealed(admin);
   if (!reason.trim()) throw new ApiError(400, "invalido", "Motivo obrigatório.");
+  const store = internalApprovalStore();
   if (!store) throw new ApiError(503, "sem_persistencia",
     "Persistência de aprovações ainda não ligada.");
   return store.register({
@@ -71,7 +71,7 @@ export async function updatePlanProtected(
   current: PlanDefinition,
   change: Partial<Pick<PlanDefinition, "priceCents" | "limits" | "active">>,
   now: Date,
-  opts: { approvalId?: string; store?: ApprovalStore | null } = {},
+  opts: { approvalId?: string } = {},
 ): Promise<{ plan: PlanDefinition; audit: PlanAuditEntry }> {
   const sealed = assertSealed(admin);
   const invalid = validatePlanChange(current, change);
@@ -82,7 +82,7 @@ export async function updatePlanProtected(
     before: current, after, reason: "alteração administrativa",
   };
   if (current.id === "premium" && change.active === true) {
-    const store = opts.store ?? null;
+    const store = internalApprovalStore();
     if (!store || !opts.approvalId) {
       throw new ApiError(403, "sem_aprovacao",
         "Premium exige aprovação comercial persistida.");
@@ -103,4 +103,18 @@ export async function updatePlanProtected(
     }
   }
   return { plan: after, audit };
+}
+
+/**
+ * Adaptador interno confiável: obtido da camada de banco do
+ * projeto, nunca injetado pelo chamador/cliente. Sem conexão
+ * transacional real configurada, devolve null e a ativação do
+ * Premium permanece bloqueada. A transação real executa, numa
+ * única transação: SELECT ... FOR UPDATE da aprovação, valida
+ * plano/decisão/validade/consumo, consome condicionalmente,
+ * atualiza plans e grava plan_audit_log com approval_id;
+ * qualquer falha provoca rollback integral.
+ */
+function internalApprovalStore(): ApprovalStore | null {
+  return null; // ligado somente com banco real autorizado
 }
