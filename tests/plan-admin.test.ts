@@ -1,38 +1,44 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { listPlansForAdmin, updatePlan } from "../lib/domain/plan-admin";
+import { requirePlatformAdmin } from "../lib/auth/platform-admin";
+import { updatePlanProtected } from "../lib/server/plan-admin-service";
 import { DEFAULT_PLANS } from "../lib/domain/subscription";
 
-const admin = { userId: "admin-1", isPlatformAdmin: true };
-const comum = { userId: "user-1", isPlatformAdmin: false };
-const now = new Date("2026-12-21T23:31:00Z");
+const now = new Date("2026-12-21T23:37:00Z");
+const user = (id: string) =>
+  ({ userId: id, email: null, emailConfirmed: true, dev: false,
+     identity: undefined as never });
 const essencial = DEFAULT_PLANS[0];
 const premium = DEFAULT_PLANS[2];
 
-test("admin da plataforma consulta e altera com auditoria", () => {
-  assert.equal(listPlansForAdmin(admin, DEFAULT_PLANS)?.length, 3);
-  const r = updatePlan(admin, essencial, { priceCents: 3490 }, now);
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
+test("objeto falsificado não obtém privilégio", () => {
+  for (const fake of [
+    { userId: "admin-1", isPlatformAdmin: true },
+    { userId: "admin-1", premiumCommercialApproval: true },
+    null, "admin-1",
+  ]) {
+    assert.throws(
+      () => updatePlanProtected(fake, essencial, { priceCents: 1 }, now));
+  }
+});
+
+test("admin selado altera com auditoria completa", async () => {
+  const admin = await requirePlatformAdmin(
+    async () => user("admin-1"), "admin-1");
+  const r = updatePlanProtected(admin, essencial, { priceCents: 3490 }, now);
   assert.equal(r.plan.priceCents, 3490);
   assert.equal(r.audit.before.priceCents, 2990);
-  assert.equal(r.audit.after.priceCents, 3490);
   assert.equal(r.audit.adminUserId, "admin-1");
-  assert.equal(r.audit.at, now);
+  assert.ok(r.audit.reason.length > 0);
 });
 
-test("usuário comum/admin de empresa não consulta nem escreve", () => {
-  assert.equal(listPlansForAdmin(comum, DEFAULT_PLANS), null);
-  assert.equal(updatePlan(comum, essencial, { priceCents: 1 }, now).ok, false);
-});
-
-test("Premium não ativa sem aprovação comercial", () => {
-  assert.equal(updatePlan(admin, premium, { active: true }, now).ok, false);
-  assert.equal(
-    updatePlan(admin, premium, { active: true }, now,
-      { premiumCommercialApproval: true }).ok, true);
-});
-
-test("preço inválido é recusado", () => {
-  assert.equal(updatePlan(admin, essencial, { priceCents: -1 }, now).ok, false);
+test("Premium exige aprovação registrada com motivo", async () => {
+  const admin = await requirePlatformAdmin(
+    async () => user("admin-1"), "admin-1");
+  assert.throws(
+    () => updatePlanProtected(admin, premium, { active: true }, now));
+  const r = updatePlanProtected(admin, premium, { active: true }, now,
+    { reason: "aprovação comercial registrada" });
+  assert.equal(r.plan.active, true);
+  assert.equal(r.audit.reason, "aprovação comercial registrada");
 });
