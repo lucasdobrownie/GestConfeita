@@ -1,3 +1,5 @@
+set role app_owner;
+
 -- Aprovações comerciais (ex.: ativação do Premium).
 -- Preparada, NÃO aplicada. RLS + FORCE, sem policies: leitura e
 -- escrita somente pelo servidor. Consumo único garantido por
@@ -25,3 +27,5 @@ create index if not exists commercial_approvals_plan_idx
 alter table public.commercial_approvals enable row level security;
 alter table public.commercial_approvals force row level security;
 -- Sem policies: somente o servidor opera.
+
+reset role;
