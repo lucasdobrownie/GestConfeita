@@ -166,7 +166,7 @@ test("042: matriz re-concedida sem resíduo destrutivo (F1)", async () => {
   const expected: Record<string, [number, number, number, number]> = {
     // SELECT, INSERT, UPDATE, DELETE — estado limpo 001–041.
     anon: [14, 0, 0, 0],
-    authenticated: [122, 101, 98, 71], // 2.7/2.8; 3.4: +quarentena sel/ins/upd, sem DELETE
+    authenticated: [124, 101, 98, 71], // 3.4 + tabelas comerciais recentes: somente SELECT adicional
     storefront_server: [60, 26, 17, 1], // 2.7/2.8; 3.4: +quarentena do comprovante, sem DELETE
   };
   for (const [role, want] of Object.entries(expected)) {
