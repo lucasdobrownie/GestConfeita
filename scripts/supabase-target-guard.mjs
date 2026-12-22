@@ -70,12 +70,25 @@
 // Formatos reconhecidos:
 //   * API/Storage: https://<ref>.supabase.co
 //   * conexão direta: db.<ref>.supabase.co
-//   * pooler: usuário postgres.<ref> em *.pooler.supabase.com
+//   * pooler: usuário <papel>.<ref> em *.pooler.supabase.com
+//     (postgres/app_server/app_job — login mínimo da aplicação
+//     usa app_server.<ref>; papel fora da lista não identifica)
 
 /** Projeto oficial: scripts do operador nunca conectam nele. */
 export const FORBIDDEN_SUPABASE_REF = "xpbwsekchkjckcqzpasf";
 
 const REF_RE = /^[a-z0-9]{20}$/;
+
+/** Exceção restrita: só dry-run-rollback no workflow oficial. */
+export function officialDryRunRollbackAuthorized(env = process.env, mode = "") {
+  return env.GITHUB_ACTIONS === "true"
+    && (env.GITHUB_WORKFLOW_REF || "").includes(".github/workflows/dry-run-rollback-oficial.yml@")
+    && env.GITHUB_REF_NAME === "desenvolvimento"
+    && env.GESTCONFEITA_GITHUB_ENVIRONMENT === "gestconfeita-oficial-dry-run"
+    && env.GESTCONFEITA_DRY_RUN_CONFIRMATION === "CONFIRM_OFFICIAL_DRY_RUN_ROLLBACK"
+    && mode === "dry-run-apply";
+}
+
 
 function normalizeHost(host) {
   let h = (host || "").trim().toLowerCase();
@@ -101,7 +114,7 @@ function refFromHostUser(host, user) {
   m = /^db\.([a-z0-9]{20})\.supabase\.co$/.exec(host);
   if (m) return m[1];
   if (host.endsWith(".pooler.supabase.com")) {
-    m = /^postgres\.([a-z0-9]{20})$/.exec(user || "");
+    m = /^(?:postgres|app_server|app_job)\.([a-z0-9]{20})$/.exec(user || "");
     if (m) return m[1];
     return "pooler-sem-ref"; // pooler Supabase sem ref legível
   }
@@ -129,7 +142,7 @@ function refuse(message) {
  * libpq/psql o interpretam, ou recusa de URI ambígua.
  * Não imprime URL nem credencial.
  */
-export function effectivePostgresTarget(parsed, env = process.env) {
+export function effectivePostgresTarget(parsed, env = process.env, mode = "") {
   if (parsed.hash) {
     refuse(
       "URI PostgreSQL com fragmento (#...) é ambígua entre " +
@@ -336,8 +349,9 @@ export function effectivePostgresTarget(parsed, env = process.env) {
   const refAuthority = refFromHostUser(authorityHost, authorityUser);
   const refEffective = refFromHostUser(effectiveHost, effectiveUser);
 
-  if (refAuthority === FORBIDDEN_SUPABASE_REF ||
-      refEffective === FORBIDDEN_SUPABASE_REF) {
+  if ((refAuthority === FORBIDDEN_SUPABASE_REF ||
+      refEffective === FORBIDDEN_SUPABASE_REF) &&
+      !officialDryRunRollbackAuthorized(env, mode)) {
     refuse(
       "a URI aponta para o projeto oficial (autoridade ou " +
         "host efetivo). Scripts do operador só rodam no " +
@@ -391,7 +405,7 @@ export function effectivePostgresTarget(parsed, env = process.env) {
  * Devolve também o destino efetivo para o chamador aplicar
  * TLS/pooler sobre ele.
  */
-export function assertSupabaseTarget(parsed, env = process.env) {
+export function assertSupabaseTarget(parsed, env = process.env, mode = "") {
   const expected = (env.GESTCONFEITA_EXPECTED_SUPABASE_REF || "")
     .trim()
     .toLowerCase();
@@ -401,7 +415,8 @@ export function assertSupabaseTarget(parsed, env = process.env) {
         "de Project Ref (20 caracteres).",
     );
   }
-  if (expected === FORBIDDEN_SUPABASE_REF) {
+  if (expected === FORBIDDEN_SUPABASE_REF &&
+      !officialDryRunRollbackAuthorized(env, mode)) {
     refuse(
       "o projeto oficial nunca é alvo dos scripts do " +
         "operador, mesmo declarado como esperado.",
@@ -434,7 +449,7 @@ export function assertSupabaseTarget(parsed, env = process.env) {
   const isPostgres = ["postgres:", "postgresql:"]
     .includes(parsed.protocol);
   const target = isPostgres
-    ? effectivePostgresTarget(parsed, env)
+    ? effectivePostgresTarget(parsed, env, mode)
     : {
         ref: supabaseRefFromUrl(parsed),
         effectiveHost: normalizeHost(parsed.hostname || ""),
@@ -445,7 +460,8 @@ export function assertSupabaseTarget(parsed, env = process.env) {
       };
   const ref = target.ref;
 
-  if (ref === FORBIDDEN_SUPABASE_REF) {
+  if (ref === FORBIDDEN_SUPABASE_REF &&
+      !officialDryRunRollbackAuthorized(env, mode)) {
     refuse(
       "a URL aponta para o projeto oficial. Scripts do " +
         "operador só rodam no projeto declarado (gate: o " +
@@ -455,7 +471,7 @@ export function assertSupabaseTarget(parsed, env = process.env) {
   if (ref === "pooler-sem-ref") {
     refuse(
       "pooler Supabase sem Project Ref legível no usuário " +
-        "efetivo (esperado postgres.<ref>); alvo não " +
+        "efetivo (esperado <papel>.<ref>); alvo não " +
         "identificável não conecta.",
     );
   }
