@@ -139,7 +139,7 @@ export function maskDocument(
   // Views operacionais podem devolver o documento já formatado.
   // Normalize antes de decidir CPF/CNPJ para não confundir CPF
   // formatado (14 caracteres) com CNPJ numérico.
-  const digits = document.replace(/\\D/g, "");
+  const digits = document.replace(/\D/g, "");
   if (digits.length === 11) return `***.***.${digits.slice(6, 9)}-**`;
   if (digits.length === 14) {
     return `**.***.***/${digits.slice(8, 12)}-**`;
