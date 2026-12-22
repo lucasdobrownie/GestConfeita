@@ -368,6 +368,27 @@ jobs:
           echo "GET /api/sales/orders/[id] -> HTTP $code"
           test "$code" = "200"
           ORDER_ID="$order_id" node -e 'const d=require("/tmp/gestconfeita-order-detail.json");if(d.id!==process.env.ORDER_ID||d.documentKind!=="encomenda"||d.depositPendingAmount!==0)process.exit(1)'
+          # Integração comercial -> produção: sincroniza a encomenda confirmada,
+          # confere a demanda gerada e repete a sincronização para provar idempotência.
+          cat > /tmp/gestconfeita-production-sync.json <<JSON
+          { "salesOrderId": "$order_id" }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-sync.json -o /tmp/gestconfeita-production-sync-response.json -w '%{http_code}' "$base/api/production/sync")
+          echo "POST /api/production/sync (encomenda confirmada) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-production-sync-response.json");if(d.ordersProcessed!==1||d.created<1||!Array.isArray(d.demandIds)||d.demandIds.length<1)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-demands.json -w '%{http_code}' "$base/api/production/demands?salesOrderId=$order_id&onlyCurrent=true")
+          echo "GET /api/production/demands (encomenda) -> HTTP $code"
+          test "$code" = "200"
+          ORDER_ID="$order_id" node -e 'const d=require("/tmp/gestconfeita-production-demands.json");const matches=d.items.filter(x=>x.salesOrderId===process.env.ORDER_ID);if(matches.length!==1||matches[0].name!=="Bolo de teste operacional"||Number(matches[0].qtyRequired)!==1)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-sync.json -o /tmp/gestconfeita-production-sync-replay.json -w '%{http_code}' "$base/api/production/sync")
+          echo "POST /api/production/sync (repetição idempotente) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-production-sync-replay.json");if(d.created!==0||d.unchanged<1)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-demands-replay.json -w '%{http_code}' "$base/api/production/demands?salesOrderId=$order_id&onlyCurrent=true")
+          echo "GET /api/production/demands (após repetição) -> HTTP $code"
+          test "$code" = "200"
+          ORDER_ID="$order_id" node -e 'const d=require("/tmp/gestconfeita-production-demands-replay.json");if(d.items.filter(x=>x.salesOrderId===process.env.ORDER_ID).length!==1)process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-customer-deleted.json -w '%{http_code}' "$base/api/customers/$customer_id")
           echo "DELETE /api/customers/[id] -> HTTP $code"
           test "$code" = "200"
