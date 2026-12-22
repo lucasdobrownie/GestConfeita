@@ -282,6 +282,44 @@ jobs:
           echo "DELETE ingrediente referenciado por ficha técnica -> HTTP $code (esperado 409)"
           test "$code" = "409"
 
+          # Cliente: cadastro, edição, consulta, listagem e exclusão no banco descartável.
+          cat > /tmp/gestconfeita-customer.json <<'JSON'
+          {
+            "name": "Cliente smoke PGlite",
+            "contacts": [{ "kind": "whatsapp", "value": "(81) 99999-1234", "isPrimary": true }],
+            "source": "outro",
+            "tags": ["SMOKE"]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-customer.json -o /tmp/gestconfeita-customer-response.json -w '%{http_code}' "$base/api/customers")
+          echo "POST /api/customers -> HTTP $code"
+          test "$code" = "201"
+          customer_id=$(node -e 'const d=require("/tmp/gestconfeita-customer-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          node -e 'const d=require("/tmp/gestconfeita-customer-response.json");if(d.name!=="Cliente smoke PGlite"||d.contacts?.[0]?.kind!=="whatsapp")process.exit(1)'
+          cat > /tmp/gestconfeita-customer-update.json <<'JSON'
+          {
+            "name": "Cliente smoke PGlite editado",
+            "contacts": [{ "kind": "whatsapp", "value": "(81) 99999-1235", "isPrimary": true }],
+            "source": "outro",
+            "tags": ["SMOKE", "EDITADO"]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PUT --data-binary @/tmp/gestconfeita-customer-update.json -o /tmp/gestconfeita-customer-updated.json -w '%{http_code}' "$base/api/customers/$customer_id")
+          echo "PUT /api/customers/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-customer-updated.json");if(d.name!=="Cliente smoke PGlite editado"||!d.tags?.includes("EDITADO"))process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-customer-detail.json -w '%{http_code}' "$base/api/customers/$customer_id")
+          echo "GET /api/customers/[id] -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-customer-detail.json");if(d.id!==process.env.CUSTOMER_ID)process.exit(1)' CUSTOMER_ID="$customer_id"
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-customer-list.json -w '%{http_code}' "$base/api/customers?q=Cliente%20smoke%20PGlite%20editado")
+          echo "GET /api/customers (busca) -> HTTP $code"
+          test "$code" = "200"
+          CUSTOMER_ID="$customer_id" node -e 'const d=require("/tmp/gestconfeita-customer-list.json");if(!d.items.some(x=>x.id===process.env.CUSTOMER_ID))process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -X DELETE -o /tmp/gestconfeita-customer-deleted.json -w '%{http_code}' "$base/api/customers/$customer_id")
+          echo "DELETE /api/customers/[id] -> HTTP $code"
+          test "$code" = "200"
+
       - name: Encerrar servidor local
         if: always()
         run: |
