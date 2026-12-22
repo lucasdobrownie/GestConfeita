@@ -399,6 +399,96 @@ jobs:
           echo "DELETE /api/customers/[id] -> HTTP $code"
           test "$code" = "200"
 
+          # Compras -> recebimento -> saldo de estoque. Usa o ingrediente
+          # Chocolate do seed de desenvolvimento, sem tocar no Supabase.
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-stock-item.json -w '%{http_code}' "$base/api/stock/items?q=Chocolate")
+          echo "GET /api/stock/items (Chocolate do seed) -> HTTP $code"
+          test "$code" = "200"
+          stock_item_id=$(node -e 'const d=require("/tmp/gestconfeita-stock-item.json");const x=d.items.find(i=>i.name.includes("Chocolate"));if(!x||x.baseUnitCode!=="g"||!x.trackStock)process.exit(1);process.stdout.write(x.id)')
+          before_qty=$(node -e 'const d=require("/tmp/gestconfeita-stock-item.json");const x=d.items.find(i=>i.id===process.env.STOCK_ITEM_ID);process.stdout.write(String(x.qtyOnHand))' STOCK_ITEM_ID="$stock_item_id")
+
+          cat > /tmp/gestconfeita-purchase-supplier.json <<'JSON'
+          {
+            "name": "Fornecedor compras smoke PGlite",
+            "personType": "juridica",
+            "addressCity": "Recife",
+            "addressState": "PE",
+            "isActive": true,
+            "contacts": [{ "name": "Contato Compras Smoke", "phone": "81999990002", "isPrimary": true }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-purchase-supplier.json -o /tmp/gestconfeita-purchase-supplier-response.json -w '%{http_code}' "$base/api/suppliers")
+          echo "POST /api/suppliers (compras smoke) -> HTTP $code"
+          test "$code" = "201"
+          purchase_supplier_id=$(node -e 'const d=require("/tmp/gestconfeita-purchase-supplier-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+
+          cat > /tmp/gestconfeita-purchase-order.json <<JSON
+          {
+            "supplierId": "$purchase_supplier_id",
+            "notes": "Pedido temporário do smoke PGlite.",
+            "items": [{
+              "stockItemId": "$stock_item_id",
+              "orderedQty": 250,
+              "purchaseUnitCode": "g",
+              "unitPrice": 0.03
+            }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-purchase-order.json -o /tmp/gestconfeita-purchase-order-response.json -w '%{http_code}' "$base/api/purchases/orders")
+          echo "POST /api/purchases/orders -> HTTP $code"
+          test "$code" = "201"
+          purchase_order_id=$(node -e 'const d=require("/tmp/gestconfeita-purchase-order-response.json");if(!d.id||d.status!=="rascunho"||d.items?.length!==1||Number(d.totalAmount)!==7.5)process.exit(1);process.stdout.write(d.id)')
+          purchase_order_item_id=$(node -e 'const d=require("/tmp/gestconfeita-purchase-order-response.json");if(!d.items[0].id)process.exit(1);process.stdout.write(d.items[0].id)')
+
+          for action in enviar confirmar; do
+            printf '{"action":"%s"}\n' "$action" > /tmp/gestconfeita-purchase-transition.json
+            code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-purchase-transition.json -o /tmp/gestconfeita-purchase-transition-response.json -w '%{http_code}' "$base/api/purchases/orders/$purchase_order_id/transition")
+            echo "POST /api/purchases/orders/[id]/transition ($action) -> HTTP $code"
+            test "$code" = "200"
+          done
+          node -e 'const d=require("/tmp/gestconfeita-purchase-transition-response.json");if(d.status!=="confirmado")process.exit(1)'
+
+          cat > /tmp/gestconfeita-goods-receipt.json <<JSON
+          {
+            "idempotencyKey": "smoke-recebimento-compra-01",
+            "purchaseOrderId": "$purchase_order_id",
+            "documentNumber": "NF-SMOKE-01",
+            "items": [{
+              "purchaseOrderItemId": "$purchase_order_item_id",
+              "acceptedQty": 250,
+              "rejectedQty": 0,
+              "purchaseUnitCode": "g",
+              "unitPrice": 0.03,
+              "lotCode": "SMOKE-COMPRA-01"
+            }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-goods-receipt.json -o /tmp/gestconfeita-goods-receipt-response.json -w '%{http_code}' "$base/api/purchases/receipts")
+          echo "POST /api/purchases/receipts -> HTTP $code"
+          test "$code" = "201"
+          node -e 'const d=require("/tmp/gestconfeita-goods-receipt-response.json");if(!d.id||d.status!=="postado"||!d.stockOperationId||d.items?.length!==1||Number(d.items[0].acceptedQtyBase)!==250)process.exit(1)'
+
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-stock-item-after.json -w '%{http_code}' "$base/api/stock/items?q=Chocolate")
+          echo "GET /api/stock/items (após recebimento) -> HTTP $code"
+          test "$code" = "200"
+          STOCK_ITEM_ID="$stock_item_id" BEFORE_QTY="$before_qty" node -e 'const d=require("/tmp/gestconfeita-stock-item-after.json");const x=d.items.find(i=>i.id===process.env.STOCK_ITEM_ID);if(!x||Number(x.qtyOnHand)!==Number(process.env.BEFORE_QTY)+250)process.exit(1)'
+
+          # Replay da mesma chave e conteúdo deve retornar o recebimento
+          # original sem duplicar entrada nem saldo.
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-goods-receipt.json -o /tmp/gestconfeita-goods-receipt-replay.json -w '%{http_code}' "$base/api/purchases/receipts")
+          echo "POST /api/purchases/receipts (repetição idempotente) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-goods-receipt-replay.json");if(!d.deduplicated||d.status!=="postado")process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-stock-item-replay.json -w '%{http_code}' "$base/api/stock/items?q=Chocolate")
+          echo "GET /api/stock/items (após repetição) -> HTTP $code"
+          test "$code" = "200"
+          STOCK_ITEM_ID="$stock_item_id" BEFORE_QTY="$before_qty" node -e 'const d=require("/tmp/gestconfeita-stock-item-replay.json");const x=d.items.find(i=>i.id===process.env.STOCK_ITEM_ID);if(!x||Number(x.qtyOnHand)!==Number(process.env.BEFORE_QTY)+250)process.exit(1)'
+
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-stock-verify.json -w '%{http_code}' "$base/api/stock/balances/verify")
+          echo "GET /api/stock/balances/verify -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-stock-verify.json");if(d.ok!==true)process.exit(1)'
+
       - name: Encerrar servidor local
         if: always()
         run: |
