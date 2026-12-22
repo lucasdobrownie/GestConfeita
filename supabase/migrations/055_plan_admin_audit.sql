@@ -18,4 +18,7 @@ alter table public.plan_audit_log enable row level security;
 alter table public.plan_audit_log force row level security;
 -- Sem policies: leitura/escrita só pelo servidor.
 
+create policy owner_select on public.plan_audit_log for select to app_owner using (app.owner_bootstrap_scope());
+create policy owner_insert on public.plan_audit_log for insert to app_owner with check (app.owner_bootstrap_scope());
+
 reset role;
