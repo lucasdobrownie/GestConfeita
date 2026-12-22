@@ -1,15 +1,10 @@
 /**
- * Administração comercial dos planos (catálogo global).
- *
- * Somente administrador da plataforma, validado no servidor,
- * altera preço, limites e ativação. Usuário comum e admin de
- * empresa não escrevem. Toda alteração gera registro de
- * auditoria com valores anteriores e novos. Premium permanece
- * inativo até aprovação comercial explícita.
+ * Regras puras do catálogo de planos. Sem autorização aqui:
+ * quem pode operar é decidido só na camada server-side
+ * (lib/server/plan-admin-service.ts), após requirePlatformAdmin.
+ * Nenhuma propriedade de objeto vinda do cliente concede nada.
  */
 import type { PlanDefinition } from "./subscription";
-
-export interface PlatformAdmin { userId: string; isPlatformAdmin: boolean; }
 
 export interface PlanAuditEntry {
   adminUserId: string;
@@ -17,43 +12,23 @@ export interface PlanAuditEntry {
   planId: string;
   before: PlanDefinition;
   after: PlanDefinition;
+  reason: string;
 }
 
-export type PlanUpdateResult =
-  | { ok: true; plan: PlanDefinition; audit: PlanAuditEntry }
-  | { ok: false; error: string };
-
-export function listPlansForAdmin(
-  admin: PlatformAdmin, plans: PlanDefinition[],
-): PlanDefinition[] | null {
-  return admin.isPlatformAdmin ? plans : null;
-}
-
-export function updatePlan(
-  admin: PlatformAdmin,
+export function validatePlanChange(
   current: PlanDefinition,
   change: Partial<Pick<PlanDefinition, "priceCents" | "limits" | "active">>,
-  now: Date,
-  opts: { premiumCommercialApproval?: boolean } = {},
-): PlanUpdateResult {
-  if (!admin.isPlatformAdmin) {
-    return { ok: false, error: "Somente administrador da plataforma." };
-  }
+): string | null {
   if (change.priceCents !== undefined &&
       (!Number.isInteger(change.priceCents) || change.priceCents < 0)) {
-    return { ok: false, error: "Preço inválido." };
+    return "Preço inválido.";
   }
-  if (current.id === "premium" && change.active === true &&
-      !opts.premiumCommercialApproval) {
-    return { ok: false, error: "Premium inativo até aprovação comercial." };
-  }
-  const after: PlanDefinition = { ...current, ...change };
-  return {
-    ok: true,
-    plan: after,
-    audit: {
-      adminUserId: admin.userId, at: now, planId: current.id,
-      before: current, after,
-    },
-  };
+  return null;
+}
+
+export function applyPlanChange(
+  current: PlanDefinition,
+  change: Partial<Pick<PlanDefinition, "priceCents" | "limits" | "active">>,
+): PlanDefinition {
+  return { ...current, ...change };
 }
