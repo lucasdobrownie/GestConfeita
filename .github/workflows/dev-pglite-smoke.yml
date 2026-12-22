@@ -139,7 +139,7 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-product-list.json -w '%{http_code}' "$base/api/products?q=Produto%20smoke%20PGlite%20editado")
           echo "GET /api/products (após exclusão) -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-product-list.json");if(d.items.some(x=>x.id===process.env.PRODUCT_ID))process.exit(1)' PRODUCT_ID="$product_id"
+          PRODUCT_ID="$product_id" node -e 'const d=require("/tmp/gestconfeita-product-list.json");if(d.items.some(x=>x.id===process.env.PRODUCT_ID))process.exit(1)'
 
       - name: Encerrar servidor local
         if: always()
