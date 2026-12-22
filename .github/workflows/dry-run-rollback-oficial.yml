@@ -1,0 +1,42 @@
+name: Dry-run rollback — GestConfeita oficial (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmacao:
+        description: "Digite CONFIRM_OFFICIAL_DRY_RUN_ROLLBACK"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: dry-run-rollback-oficial
+  cancel-in-progress: false
+jobs:
+  dry-run-rollback:
+    runs-on: ubuntu-latest
+    environment: gestconfeita-oficial-dry-run
+    env:
+      CONFIRMACAO: ${{ inputs.confirmacao }}
+      MODO: dry-run-rollback
+      PROJECT_REF: xpbwsekchkjckcqzpasf
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: desenvolvimento
+      - name: Validar barreiras antes de conectar
+        run: |
+          test "$GITHUB_REF_NAME" = "desenvolvimento"
+          test "$CONFIRMACAO" = "CONFIRM_OFFICIAL_DRY_RUN_ROLLBACK"
+          test "$MODO" = "dry-run-rollback"
+          test "$(ls supabase/migrations/*.sql | wc -l)" = "57"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Dry-run-apply com rollback integral
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.GESTCONFEITA_OFICIAL_MIGRATION_URL }}
+          GESTCONFEITA_EXPECTED_SUPABASE_REF: xpbwsekchkjckcqzpasf
+          GESTCONFEITA_GITHUB_ENVIRONMENT: gestconfeita-oficial-dry-run
+          GESTCONFEITA_DRY_RUN_CONFIRMATION: ${{ inputs.confirmacao }}
+        run: npm run migrate -- --dry-run-apply
