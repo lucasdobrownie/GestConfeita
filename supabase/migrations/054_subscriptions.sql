@@ -63,4 +63,12 @@ create policy company_subscriptions_read on public.company_subscriptions
 grant select on public.plans to authenticated;
 grant select on public.company_subscriptions to authenticated;
 
+-- Policies de dono (padrão 049): escopo bootstrap do servidor.
+create policy owner_select on public.plans for select to app_owner using (app.owner_bootstrap_scope());
+create policy owner_insert on public.plans for insert to app_owner with check (app.owner_bootstrap_scope());
+create policy owner_update on public.plans for update to app_owner using (app.owner_bootstrap_scope()) with check (app.owner_bootstrap_scope());
+create policy owner_select on public.company_subscriptions for select to app_owner using (app.owner_scope(company_id));
+create policy owner_insert on public.company_subscriptions for insert to app_owner with check (app.owner_scope(company_id));
+create policy owner_update on public.company_subscriptions for update to app_owner using (app.owner_scope(company_id)) with check (app.owner_scope(company_id));
+
 reset role;
