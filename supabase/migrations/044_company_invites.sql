@@ -196,25 +196,44 @@ begin
 end $$;
 
 -- FK perfil → auth.users, condicional à existência do schema
--- do provedor (PGlite dev/teste não tem auth; migrations
--- continuam aplicando). ON DELETE RESTRICT: exclusão de conta
--- é fluxo explícito futuro, nunca cascade silencioso que possa
--- deixar empresa sem owner (plano §2.2). Se já existirem perfis
--- sem usuário correspondente no provedor, a FK falha alto no
--- migrador — decisão consciente, não NOT VALID silencioso.
-do $$
+-- e às permissões que o provedor disponibiliza ao app_owner.
+-- Em alguns projetos hosted, auth é gerenciado por supabase_admin
+-- e o migrador não pode delegar USAGE/REFERENCES ao dono NOLOGIN
+-- da aplicação. Não ampliamos grants no schema interno do provedor:
+-- nesse caso a FK é explicitamente omitida (NOTICE); a identidade
+-- continua validada pelo servidor via getUser()/claims, e a
+-- exclusão de conta segue fora do fluxo da aplicação.
+-- Quando app_owner já possui ambas as permissões, cria a FK com
+-- ON DELETE RESTRICT; perfis órfãos fazem a migration abortar.
+do $
+declare
+  v_auth_users oid;
+  v_auth_schema oid;
 begin
-  if exists (select 1 from pg_namespace where nspname = 'auth')
-     and exists (select 1 from pg_class c
-                  join pg_namespace n on n.oid = c.relnamespace
-                 where n.nspname = 'auth' and c.relname = 'users')
+  select n.oid into v_auth_schema
+    from pg_namespace n where n.nspname = 'auth';
+  select c.oid into v_auth_users
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'auth' and c.relname = 'users';
+
+  if v_auth_schema is not null and v_auth_users is not null
      and not exists (select 1 from pg_constraint
-                      where conname = 'profiles_auth_user_fk') then
-    alter table public.profiles
-      add constraint profiles_auth_user_fk
-      foreign key (id) references auth.users(id) on delete restrict;
+                      where conname = 'profiles_auth_user_fk'
+                        and conrelid = 'public.profiles'::regclass) then
+    if has_schema_privilege('app_owner', v_auth_schema, 'USAGE')
+       and has_table_privilege('app_owner', v_auth_users, 'REFERENCES') then
+      alter table public.profiles
+        add constraint profiles_auth_user_fk
+        foreign key (id) references auth.users(id) on delete restrict;
+    else
+      raise notice
+        'profiles_auth_user_fk não criada: app_owner não possui '
+        'USAGE/REFERENCES em auth.users; grants do schema gerenciado '
+        'não serão ampliados (044)';
+    end if;
   end if;
-end $$;
+end $;
 
 -- Guarda de governança redefinida com a exceção estreita de
 -- convite (restante idêntico à 043).
