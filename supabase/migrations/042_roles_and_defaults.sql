@@ -79,6 +79,8 @@ begin
   end if;
 end $$;
 
+-- `anon` e `authenticated` são papéis gerenciados pelo Supabase:
+-- seus atributos não são alterados por migrations da aplicação.
 -- Atributos impostos mesmo se o papel já existia (provedor ou
 -- criação manual anterior). Só altera o que diverge: ALTER ROLE
 -- ... NOSUPERUSER/NOBYPASSRLS exige superusuário mesmo sem
@@ -96,8 +98,6 @@ begin
       ('app_owner', false, -1),
       ('app_server', true, 100),
       ('app_job', true, 10),
-      ('anon', false, -1),
-      ('authenticated', false, -1),
       ('storefront_server', false, -1)
     ) as t(rolname, canlogin, connlimit)
   loop
