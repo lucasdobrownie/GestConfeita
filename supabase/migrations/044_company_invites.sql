@@ -205,7 +205,7 @@ end $$;
 -- exclusão de conta segue fora do fluxo da aplicação.
 -- Quando app_owner já possui ambas as permissões, cria a FK com
 -- ON DELETE RESTRICT; perfis órfãos fazem a migration abortar.
-do $
+do $$
 declare
   v_auth_users oid;
   v_auth_schema oid;
@@ -233,7 +233,7 @@ begin
         'não serão ampliados (044)';
     end if;
   end if;
-end $;
+end $$;
 
 -- Guarda de governança redefinida com a exceção estreita de
 -- convite (restante idêntico à 043).
