@@ -439,7 +439,10 @@ jobs:
             printf '{"action":"concluir"}\\n' > /tmp/gestconfeita-production-order-step-action.json
             code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-order-step-action.json -o /tmp/gestconfeita-production-order-step-response.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/steps/$step_id/actions")
             echo "POST /api/production/orders/[id]/steps/[stepId]/actions (checklist encomenda) -> HTTP $code"
-            test "$code" = "200"
+            if [ "$code" != "200" ]; then
+              cat /tmp/gestconfeita-production-order-step-response.json
+              exit 1
+            fi
           done
 
           # Fechamento ponta a ponta da encomenda: concluir a produção,
