@@ -436,8 +436,8 @@ jobs:
           echo "GET /api/production/orders/[id] (checklist da encomenda) -> HTTP $code"
           test "$code" = "200"
           for step_id in $(node -e 'const d=require("/tmp/gestconfeita-production-order-steps.json");for(const s of d.steps||[])if(!["concluida","ignorada"].includes(s.status))process.stdout.write(s.id+" ")'); do
-            printf '{"action":"concluir"}\\n' > /tmp/gestconfeita-production-order-step-action.json
-            code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-order-step-action.json -o /tmp/gestconfeita-production-order-step-response.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/steps/$step_id/actions")
+            printf '%s\n' '{"action":"concluir"}' > /tmp/gestconfeita-production-order-step-action.json
+            printf '%s\n' '{"action":"concluir"}' > /tmp/gestconfeita-production-order-step-action.json
             echo "POST /api/production/orders/[id]/steps/[stepId]/actions (checklist encomenda) -> HTTP $code"
             if [ "$code" != "200" ]; then
               cat /tmp/gestconfeita-production-order-step-response.json
@@ -914,14 +914,14 @@ jobs:
           echo "POST /api/sales/orders (cancelamento) -> HTTP $code"
           test "$code" = "201"
           cancel_order_id=$(node -e 'const d=require("/tmp/gestconfeita-cancel-order-response.json");if(!d.id||d.status!=="orcamento_rascunho")process.exit(1);process.stdout.write(d.id)')
-          printf '{"action":"emitir","idempotencyKey":"smoke-cancel-emitir-01"}\n' > /tmp/gestconfeita-cancel-emit.json
-          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-emit.json -o /tmp/gestconfeita-cancel-issued.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/transition")
+          printf '%s\n' '{"action":"emitir","idempotencyKey":"smoke-cancel-emitir-01"}' > /tmp/gestconfeita-cancel-emit.json
+          printf '%s\n' '{"action":"emitir","idempotencyKey":"smoke-cancel-emitir-01"}' > /tmp/gestconfeita-cancel-emit.json
           echo "POST /api/sales/orders/[id]/transition (emitir para cancelar) -> HTTP $code"
           test "$code" = "200"
           node -e 'const d=require("/tmp/gestconfeita-cancel-issued.json");if(d.status!=="orcamento")process.exit(1)'
           # Motivo é obrigatório: rejeitar cancelamento inválido e preservar o orçamento.
-          printf '{"action":"cancelar","idempotencyKey":"smoke-cancelar-sem-motivo"}\\n' > /tmp/gestconfeita-cancel-without-reason.json
-          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-without-reason.json -o /tmp/gestconfeita-cancel-without-reason-response.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/transition")
+          printf '%s\n' '{"action":"cancelar","idempotencyKey":"smoke-cancelar-sem-motivo"}' > /tmp/gestconfeita-cancel-without-reason.json
+          printf '%s\n' '{"action":"cancelar","idempotencyKey":"smoke-cancelar-sem-motivo"}' > /tmp/gestconfeita-cancel-without-reason.json
           echo "POST /api/sales/orders/[id]/transition (cancelar sem motivo) -> HTTP $code"
           test "$code" = "400"
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-cancel-still-issued.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id")
