@@ -781,10 +781,19 @@ end $$;
 
 
 -- ------------------------------------------ default privileges (F2)
--- Objeto novo de qualquer criador conhecido nasce fechado para
--- PUBLIC e papéis da aplicação/provedor/servidor. Sem poder
--- sobre os defaults de outro papel: só continua se o catálogo
--- provar que já estão fechados; aberto = aborta.
+-- Criadores de objetos da aplicação: postgres (migrador) e
+-- app_owner (dono NOLOGIN, usado apenas por migrations futuras).
+-- app_server/app_job e os papéis JWT/provedor não recebem CREATE
+-- nos schemas da aplicação e não são criadores deste fluxo.
+--
+-- Exceção documentada do provedor: supabase_admin mantém defaults
+-- próprios do Supabase em graphql/graphql_public/extensions/realtime
+-- e também ACLs legadas em public. Não alteramos nem revogamos esses
+-- defaults administrativos. A segurança depende de duas provas:
+-- (1) supabase_admin não pode ser dono de objetos em public/app;
+-- (2) os defaults dos criadores reais da aplicação permanecem
+-- fechados no escopo global, public e app. Se surgir objeto de
+-- aplicação sob supabase_admin, a migration aborta (inventário F2).
 do $$
 declare
   v_creator text;
@@ -792,23 +801,47 @@ declare
   v_stmt text;
   v_open integer;
   v_grantees text;
+  v_schema_oid oid;
 begin
+  if exists (
+    select 1
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    join pg_roles r on r.oid = c.relowner
+    where n.nspname in ('public', 'app')
+      and r.rolname = 'supabase_admin'
+      and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
+  ) or exists (
+    select 1
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    join pg_roles r on r.oid = p.proowner
+    where n.nspname in ('public', 'app')
+      and r.rolname = 'supabase_admin'
+  ) then
+    raise exception
+      'supabase_admin é dono de objeto em public/app; revisar o '
+      'inventário e os defaults do provedor antes de migrar (F2)';
+  end if;
+
   select 'public, ' || string_agg(quote_ident(rolname), ', ')
     into v_grantees
   from pg_roles
   where rolname in ('anon', 'authenticated', 'storefront_server',
                     'service_role', 'authenticator',
                     'app_server', 'app_job');
+
   foreach v_creator in array array[
-    'postgres', 'supabase_admin', 'app_owner', 'app_server',
-    'app_job', 'authenticated', 'anon', 'storefront_server',
-    'service_role', 'authenticator', current_user]
+    'postgres', 'app_owner', current_user]
   loop
     if not exists (select 1 from pg_roles
                    where rolname = v_creator) then
       continue;
     end if;
     foreach v_schema in array array['', 'public', 'app'] loop
+      v_schema_oid := case when v_schema = '' then 0::oid
+        else (select oid from pg_namespace where nspname = v_schema)
+      end;
       foreach v_stmt in array array[
         'revoke all on tables from ',
         'revoke all on sequences from ',
@@ -828,22 +861,46 @@ begin
           cross join lateral aclexplode(d.defaclacl) a
           left join pg_roles g on g.oid = a.grantee
           where d.defaclrole = v_creator::regrole::oid
+            and d.defaclnamespace = v_schema_oid
             and (g.rolname is null
                  or g.rolname in ('anon', 'authenticated',
                    'storefront_server', 'service_role',
                    'authenticator', 'app_server', 'app_job'));
           if v_open > 0 then
             raise exception
-              'default privileges FOR ROLE % abertos (% concessões) '
-              'e este migrador não tem poder de fechar: fechar com '
-              'poder de admin antes de migrar (F2)',
-              v_creator, v_open;
+              'default privileges FOR ROLE % no escopo % abertos '
+              '(% concessões) e este migrador não tem poder de fechar: '
+              'corrigir com poder de admin antes de migrar (F2)',
+              v_creator,
+              case when v_schema = '' then '<global>' else v_schema end,
+              v_open;
           end if;
-          -- Já fechados no catálogo: nada a fazer, sem NOTICE.
+          -- Defaults já fechados neste escopo: não há ação necessária.
         end;
       end loop;
     end loop;
   end loop;
+
+  -- Verificação independente: nenhum default aberto pode permanecer
+  -- para criadores da aplicação nos escopos global/public/app.
+  if exists (
+    select 1
+    from pg_default_acl d
+    join pg_roles cr on cr.oid = d.defaclrole
+    left join pg_namespace n on n.oid = d.defaclnamespace
+    cross join lateral aclexplode(d.defaclacl) a
+    left join pg_roles g on g.oid = a.grantee
+    where cr.rolname in ('postgres', 'app_owner', current_user)
+      and (d.defaclnamespace = 0 or n.nspname in ('public', 'app'))
+      and (g.rolname is null
+           or g.rolname in ('anon', 'authenticated',
+             'storefront_server', 'service_role',
+             'authenticator', 'app_server', 'app_job'))
+  ) then
+    raise exception
+      'defaults abertos permanecem para criador da aplicação em '
+      'escopo global/public/app (F2)';
+  end if;
 end $$;
 
 -- --------------------------------------------- conferência final
