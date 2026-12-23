@@ -399,6 +399,12 @@ jobs:
           test "$code" = "200"
           PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-order-replay.json");if(!d.replayed||d.items?.length!==1||d.items[0].item?.id!==process.env.PRODUCTION_ORDER_ID)process.exit(1)'
 
+          # Consulta operacional dos materiais, consumos e saídas da ordem.
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-materials.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/materials")
+          echo "GET /api/production/orders/[id]/materials -> HTTP $code"
+          test "$code" = "200"
+          PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-materials.json");if(d.productionOrderId!==process.env.PRODUCTION_ORDER_ID||!Array.isArray(d.items)||!Array.isArray(d.consumptions)||!Array.isArray(d.outputs)||!d.summary||d.summary.itemCount!==d.items.length)process.exit(1)'
+
           # Ciclo operacional da ordem: iniciar, pausar e retomar.
           cat > /tmp/gestconfeita-production-action.json <<'JSON'
           { "action": "iniciar", "idempotencyKey": "smoke-iniciar-producao-01", "acknowledgeShortage": true, "reason": "Início controlado do smoke PGlite." }
