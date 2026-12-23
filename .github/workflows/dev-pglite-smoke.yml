@@ -430,6 +430,56 @@ jobs:
           test "$code" = "200"
           node -e 'const d=require("/tmp/gestconfeita-production-resumed.json");if(d.item?.status!=="em_andamento"||!d.item.startedAt)process.exit(1)'
 
+          # Fechamento ponta a ponta da encomenda: concluir a produção,
+          # receber o saldo e entregar. A repetição do pagamento não duplica.
+          allocation_id=$(node -e 'const d=require("/tmp/gestconfeita-production-order-detail.json");if(!d.allocations?.[0]?.id)process.exit(1);process.stdout.write(d.allocations[0].id)')
+          cat > /tmp/gestconfeita-production-sales-complete.json <<JSON
+          {
+            "action": "concluir",
+            "idempotencyKey": "smoke-venda-producao-concluir-01",
+            "allocations": [{ "allocationId": "$allocation_id", "qtyGood": 1 }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-sales-complete.json -o /tmp/gestconfeita-production-sales-completed.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/actions")
+          echo "POST /api/production/orders/[id]/actions (concluir produção da encomenda) -> HTTP $code"
+          test "$code" = "200"
+          PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-sales-completed.json");if(d.item?.id!==process.env.PRODUCTION_ORDER_ID||d.item.status!=="concluida")process.exit(1)'
+
+          cat > /tmp/gestconfeita-order-balance-payment.json <<'JSON'
+          {
+            "kind": "saldo",
+            "amount": 50,
+            "method": "pix",
+            "idempotencyKey": "smoke-saldo-encomenda-01",
+            "notes": "Quitação temporária do smoke PGlite."
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-order-balance-payment.json -o /tmp/gestconfeita-order-balance-payment-response.json -w '%{http_code}' "$base/api/sales/orders/$order_id/payments")
+          echo "POST /api/sales/orders/[id]/payments (saldo) -> HTTP $code"
+          test "$code" = "201"
+          node -e 'const d=require("/tmp/gestconfeita-order-balance-payment-response.json");if(d.payment?.kind!=="saldo"||Number(d.payment.amount)!==50||d.order?.paymentStatus!=="pago"||Number(d.order.balanceAmount)!==0)process.exit(1)'
+
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-order-balance-payment.json -o /tmp/gestconfeita-order-balance-payment-replay.json -w '%{http_code}' "$base/api/sales/orders/$order_id/payments")
+          echo "POST /api/sales/orders/[id]/payments (repetição do saldo) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-order-balance-payment-replay.json");if(d.replayed!==true||d.order?.paymentStatus!=="pago"||Number(d.order.balanceAmount)!==0)process.exit(1)'
+
+          cat > /tmp/gestconfeita-order-ready.json <<'JSON'
+          { "action": "pronto", "idempotencyKey": "smoke-encomenda-pronto-01" }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-order-ready.json -o /tmp/gestconfeita-order-ready-response.json -w '%{http_code}' "$base/api/sales/orders/$order_id/transition")
+          echo "POST /api/sales/orders/[id]/transition (pronto) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-order-ready-response.json");if(d.status!=="pronto"||d.paymentStatus!=="pago"||Number(d.balanceAmount)!==0)process.exit(1)'
+
+          cat > /tmp/gestconfeita-order-deliver.json <<'JSON'
+          { "action": "entregar", "idempotencyKey": "smoke-encomenda-entregar-01" }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-order-deliver.json -o /tmp/gestconfeita-order-delivered.json -w '%{http_code}' "$base/api/sales/orders/$order_id/transition")
+          echo "POST /api/sales/orders/[id]/transition (entregar) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-order-delivered.json");if(d.status!=="entregue"||d.paymentStatus!=="pago"||Number(d.balanceAmount)!==0)process.exit(1)'
+
           # Produção manual com ficha técnica publicada: reserva, consumo real
           # de ingrediente e entrada do produto acabado no estoque.
           cat > /tmp/gestconfeita-production-ingredient.json <<'JSON'
