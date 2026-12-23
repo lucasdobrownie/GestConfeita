@@ -12,7 +12,7 @@ export async function POST(req: Request) {
     const data = await body(req) as Record<string, unknown>;
     const email = String(data.email ?? "").trim().toLowerCase();
     const password = String(data.password ?? "");
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 8) {
+    if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email) || password.length < 8) {
       throw new ApiError(400, "cadastro_invalido",
         "Informe um e-mail válido e senha com pelo menos 8 caracteres.");
     }
@@ -20,12 +20,14 @@ export async function POST(req: Request) {
       throw new ApiError(409, "auth_dev",
         "Cadastro real só existe com Auth configurado (preview/production).");
     }
-    const origin = new URL(req.url).origin;
+    // Nunca derivar o redirect de req.url: em proxies/serverless ele
+    // pode refletir a origem interna (localhost). Use o domínio público oficial.
+    const siteUrl = "https://gestconfeita.vercel.app";
     const { createSupabaseServerClient } = await import("@/lib/auth/supabase");
     const supabase = await createSupabaseServerClient();
     const { error } = await supabase.auth.signUp({
       email, password,
-      options: { emailRedirectTo: `${origin}/auth/callback?next=/conta` },
+      options: { emailRedirectTo: `${siteUrl}/auth/callback?next=/conta` },
     });
     if (error) throw new ApiError(400, "cadastro_recusado",
       "Não foi possível concluir o cadastro. Confira os dados.");
