@@ -877,6 +877,25 @@ jobs:
           test "$code" = "200"
           CANCEL_ORDER_ID="$cancel_order_id" node -e 'const d=require("/tmp/gestconfeita-cancel-detail.json");if(d.id!==process.env.CANCEL_ORDER_ID||d.status!=="cancelado")process.exit(1)'
 
+          # Reabrir documento terminal é duplicar para um novo rascunho:
+          # preservar snapshots/itens, sem reaproveitar números ou aprovação.
+          cat > /tmp/gestconfeita-duplicate-request.json <<'JSON'
+          { "idempotencyKey": "smoke-duplicar-orcamento-01" }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-duplicate-request.json -o /tmp/gestconfeita-duplicate-response.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/duplicate")
+          echo "POST /api/sales/orders/[id]/duplicate -> HTTP $code"
+          test "$code" = "201"
+          duplicate_order_id=$(node -e 'const d=require("/tmp/gestconfeita-duplicate-response.json");if(!d.id||d.id===process.env.CANCEL_ORDER_ID||d.status!=="orcamento_rascunho"||d.documentKind!=="orcamento"||d.quoteLabel!==null||d.orderLabel!==null||d.duplicatedFromId!==process.env.CANCEL_ORDER_ID)process.exit(1);process.stdout.write(d.id)' CANCEL_ORDER_ID="$cancel_order_id")
+          # Retry com a mesma chave deve retornar o mesmo rascunho, sem duplicar.
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-duplicate-request.json -o /tmp/gestconfeita-duplicate-replay.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/duplicate")
+          echo "POST /api/sales/orders/[id]/duplicate (replay) -> HTTP $code"
+          test "$code" = "201"
+          DUPLICATE_ORDER_ID="$duplicate_order_id" node -e 'const d=require("/tmp/gestconfeita-duplicate-replay.json");if(d.id!==process.env.DUPLICATE_ORDER_ID||d.replayed!==true)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-duplicate-detail.json -w '%{http_code}' "$base/api/sales/orders/$duplicate_order_id")
+          echo "GET /api/sales/orders/[id] (rascunho duplicado) -> HTTP $code"
+          test "$code" = "200"
+          DUPLICATE_ORDER_ID="$duplicate_order_id" CANCEL_ORDER_ID="$cancel_order_id" node -e 'const d=require("/tmp/gestconfeita-duplicate-detail.json");if(d.id!==process.env.DUPLICATE_ORDER_ID||d.status!=="orcamento_rascunho"||d.documentKind!=="orcamento"||d.quoteLabel!==null||d.orderLabel!==null||d.duplicatedFromId!==process.env.CANCEL_ORDER_ID||!Array.isArray(d.items)||d.items.length!==1||d.items[0].name!=="Orçamento para cancelamento smoke")process.exit(1)'
+
       - name: Encerrar servidor local
         if: always()
         run: |
