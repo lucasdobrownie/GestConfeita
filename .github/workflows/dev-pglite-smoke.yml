@@ -721,6 +721,65 @@ jobs:
           test "$code" = "200"
           node -e 'const d=require("/tmp/gestconfeita-stock-verify.json");if(d.ok!==true)process.exit(1)'
 
+          # Financeiro: conta, título a receber, baixa Pix, visão geral,
+          # fluxo de caixa e estorno. Tudo permanece no PGlite descartável.
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-before.json -w '%{http_code}' "$base/api/finance/overview")
+          echo "GET /api/finance/overview -> HTTP $code"
+          test "$code" = "200"
+          finance_today=$(node -e 'const d=require("/tmp/gestconfeita-finance-overview-before.json");if(!d.today)process.exit(1);process.stdout.write(d.today)')
+
+          cat > /tmp/gestconfeita-finance-account.json <<'JSON'
+          { "name": "Caixa smoke PGlite", "kind": "caixa", "openingBalance": 50, "isDefault": true }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-account.json -o /tmp/gestconfeita-finance-account-response.json -w '%{http_code}' "$base/api/finance/accounts")
+          echo "POST /api/finance/accounts -> HTTP $code"
+          test "$code" = "201"
+          finance_account_id=$(node -e 'const d=require("/tmp/gestconfeita-finance-account-response.json");if(!d.id||Number(d.balanceCents)!==5000)process.exit(1);process.stdout.write(d.id)')
+
+          cat > /tmp/gestconfeita-finance-entry.json <<JSON
+          {
+            "kind": "receber", "description": "Receita smoke PGlite",
+            "accrualDate": "$finance_today", "dueDate": "$finance_today",
+            "amount": 200, "idempotencyKey": "smoke-finance-entry-01"
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-entry.json -o /tmp/gestconfeita-finance-entry-response.json -w '%{http_code}' "$base/api/finance/entries")
+          echo "POST /api/finance/entries -> HTTP $code"
+          test "$code" = "201"
+          finance_entry_id=$(node -e 'const d=require("/tmp/gestconfeita-finance-entry-response.json");if(!d.entry?.id)process.exit(1);process.stdout.write(d.entry.id)')
+
+          cat > /tmp/gestconfeita-finance-settlement.json <<JSON
+          {
+            "accountId": "$finance_account_id", "direction": "entrada",
+            "amount": 200, "method": "pix",
+            "allocations": [{ "entryId": "$finance_entry_id", "amount": 200 }],
+            "idempotencyKey": "smoke-finance-settlement-01"
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-settlement.json -o /tmp/gestconfeita-finance-settlement-response.json -w '%{http_code}' "$base/api/finance/settlements")
+          echo "POST /api/finance/settlements -> HTTP $code"
+          test "$code" = "201"
+          finance_settlement_id=$(node -e 'const d=require("/tmp/gestconfeita-finance-settlement-response.json");if(!d.settlement?.id)process.exit(1);process.stdout.write(d.settlement.id)')
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-after.json -w '%{http_code}' "$base/api/finance/overview")
+          echo "GET /api/finance/overview (após baixa) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-finance-overview-after.json");if(Number(d.totals?.balanceCents)!==25000||d.openEntries?.length!==0)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-cash-flow.json -w '%{http_code}' "$base/api/finance/cash-flow")
+          echo "GET /api/finance/cash-flow -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-finance-cash-flow.json");if(Number(d.realizedTotals?.inflowCents)!==20000||Number(d.balanceCents)!==25000)process.exit(1)'
+
+          cat > /tmp/gestconfeita-finance-reverse.json <<'JSON'
+          { "reason": "Estorno smoke PGlite", "idempotencyKey": "smoke-finance-reverse-01" }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-reverse.json -o /tmp/gestconfeita-finance-reverse-response.json -w '%{http_code}' "$base/api/finance/settlements/$finance_settlement_id/reverse")
+          echo "POST /api/finance/settlements/[id]/reverse -> HTTP $code"
+          test "$code" = "201"
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-reversed.json -w '%{http_code}' "$base/api/finance/overview")
+          echo "GET /api/finance/overview (após estorno) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-finance-overview-reversed.json");if(Number(d.totals?.balanceCents)!==5000||d.openEntries?.length!==1)process.exit(1)'
+
       - name: Encerrar servidor local
         if: always()
         run: |
