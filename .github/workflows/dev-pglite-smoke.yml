@@ -726,7 +726,8 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-before.json -w '%{http_code}' "$base/api/finance/overview")
           echo "GET /api/finance/overview -> HTTP $code"
           test "$code" = "200"
-          finance_today=$(node -e 'const d=require("/tmp/gestconfeita-finance-overview-before.json");if(!d.today)process.exit(1);process.stdout.write(d.today)')
+          finance_today=$(TZ=America/Recife date +%F)
+          echo "Data de competência do smoke (America/Recife): $finance_today"
 
           cat > /tmp/gestconfeita-finance-account.json <<'JSON'
           { "name": "Caixa smoke PGlite", "kind": "caixa", "openingBalance": 50, "isDefault": true }
