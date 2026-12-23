@@ -885,7 +885,7 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-duplicate-request.json -o /tmp/gestconfeita-duplicate-response.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/duplicate")
           echo "POST /api/sales/orders/[id]/duplicate -> HTTP $code"
           test "$code" = "201"
-          duplicate_order_id=$(node -e 'const d=require("/tmp/gestconfeita-duplicate-response.json");if(!d.id||d.id===process.env.CANCEL_ORDER_ID||d.status!=="orcamento_rascunho"||d.documentKind!=="orcamento"||d.quoteLabel!==null||d.orderLabel!==null||d.duplicatedFromId!==process.env.CANCEL_ORDER_ID)process.exit(1);process.stdout.write(d.id)' CANCEL_ORDER_ID="$cancel_order_id")
+          duplicate_order_id=$(CANCEL_ORDER_ID="$cancel_order_id" node -e 'const d=require("/tmp/gestconfeita-duplicate-response.json");if(!d.id||d.id===process.env.CANCEL_ORDER_ID||d.status!=="orcamento_rascunho"||d.documentKind!=="orcamento"||d.quoteLabel!==null||d.orderLabel!==null||d.duplicatedFromId!==process.env.CANCEL_ORDER_ID)process.exit(1);process.stdout.write(d.id)')
           # Retry com a mesma chave deve retornar o mesmo rascunho, sem duplicar.
           code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-duplicate-request.json -o /tmp/gestconfeita-duplicate-replay.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/duplicate")
           echo "POST /api/sales/orders/[id]/duplicate (replay) -> HTTP $code"
