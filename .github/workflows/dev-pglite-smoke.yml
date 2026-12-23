@@ -457,7 +457,13 @@ jobs:
           JSON
           code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-sales-complete.json -o /tmp/gestconfeita-production-sales-completed.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/actions")
           echo "POST /api/production/orders/[id]/actions (concluir produção da encomenda) -> HTTP $code"
-          test "$code" = "200"
+          if [ "$code" != "200" ]; then
+            echo "Resposta da conclusão da produção:"
+            cat /tmp/gestconfeita-production-sales-completed.json
+            echo "Detalhe da ordem antes da conclusão:"
+            cat /tmp/gestconfeita-production-order-detail.json
+            exit 1
+          fi
           PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-sales-completed.json");if(d.item?.id!==process.env.PRODUCTION_ORDER_ID||d.item.status!=="concluida")process.exit(1)'
 
           cat > /tmp/gestconfeita-order-balance-payment.json <<'JSON'
