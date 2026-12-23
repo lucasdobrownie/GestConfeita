@@ -808,6 +808,65 @@ jobs:
           test "$code" = "200"
           FINANCE_ACCOUNT_ID="$finance_account_id" FINANCE_ENTRY_ID="$finance_entry_id" FINANCE_BASE_BALANCE="$finance_base_balance" FINANCE_BASE_OPEN="$finance_base_open" node -e 'const d=require("/tmp/gestconfeita-finance-overview-reversed.json");const acc=d.accounts.find(a=>a.id===process.env.FINANCE_ACCOUNT_ID);if(!acc||acc.balanceCents!==5000||acc.totalInCents!==20000||acc.totalOutCents!==20000)process.exit(1);if(d.totals.balanceCents!==Number(process.env.FINANCE_BASE_BALANCE)+5000)process.exit(1);if(d.openEntries.length!==Number(process.env.FINANCE_BASE_OPEN)+1)process.exit(1);const entry=d.openEntries.find(e=>e.id===process.env.FINANCE_ENTRY_ID);if(!entry||entry.openCents!==20000||entry.allocatedCents!==0||entry.status!=="aberto")process.exit(1)'
 
+          # Cancelamento de orçamento emitido: motivo obrigatório, histórico
+          # preservado e retry idempotente sem duplicar evento.
+          cat > /tmp/gestconfeita-cancel-customer.json <<'JSON'
+          {
+            "name": "Cliente cancelamento smoke PGlite",
+            "contacts": [{ "kind": "whatsapp", "value": "(81) 98888-1234", "isPrimary": true }],
+            "source": "outro",
+            "tags": ["SMOKE-CANCELAMENTO"]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-customer.json -o /tmp/gestconfeita-cancel-customer-response.json -w '%{http_code}' "$base/api/customers")
+          echo "POST /api/customers (cancelamento) -> HTTP $code"
+          test "$code" = "201"
+          cancel_customer_id=$(node -e 'const d=require("/tmp/gestconfeita-cancel-customer-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+
+          cat > /tmp/gestconfeita-cancel-order.json <<JSON
+          {
+            "mode": "orcamento",
+            "customerId": "$cancel_customer_id",
+            "fulfillment": "retirada",
+            "depositRequiredPct": 50,
+            "items": [{
+              "clientKey": "smoke-cancelamento",
+              "itemKind": "personalizado",
+              "name": "Orçamento para cancelamento smoke",
+              "quantity": 1,
+              "unitPrice": 80
+            }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-order.json -o /tmp/gestconfeita-cancel-order-response.json -w '%{http_code}' "$base/api/sales/orders")
+          echo "POST /api/sales/orders (cancelamento) -> HTTP $code"
+          test "$code" = "201"
+          cancel_order_id=$(node -e 'const d=require("/tmp/gestconfeita-cancel-order-response.json");if(!d.id||d.status!=="orcamento_rascunho")process.exit(1);process.stdout.write(d.id)')
+          printf '{"action":"emitir","idempotencyKey":"smoke-cancel-emitir-01"}\n' > /tmp/gestconfeita-cancel-emit.json
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-emit.json -o /tmp/gestconfeita-cancel-issued.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/transition")
+          echo "POST /api/sales/orders/[id]/transition (emitir para cancelar) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-cancel-issued.json");if(d.status!=="orcamento")process.exit(1)'
+          cat > /tmp/gestconfeita-cancel-transition.json <<'JSON'
+          {
+            "action": "cancelar",
+            "cancellationReasonCode": "cliente_desistiu",
+            "idempotencyKey": "smoke-cancelar-orcamento-01"
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-transition.json -o /tmp/gestconfeita-cancelled.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/transition")
+          echo "POST /api/sales/orders/[id]/transition (cancelar orçamento) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-cancelled.json");if(d.status!=="cancelado")process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-cancel-transition.json -o /tmp/gestconfeita-cancel-replay.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id/transition")
+          echo "POST /api/sales/orders/[id]/transition (replay cancelamento) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-cancel-replay.json");if(d.status!=="cancelado"||d.replayed!==true)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-cancel-detail.json -w '%{http_code}' "$base/api/sales/orders/$cancel_order_id")
+          echo "GET /api/sales/orders/[id] (cancelado) -> HTTP $code"
+          test "$code" = "200"
+          CANCEL_ORDER_ID="$cancel_order_id" node -e 'const d=require("/tmp/gestconfeita-cancel-detail.json");if(d.id!==process.env.CANCEL_ORDER_ID||d.status!=="cancelado")process.exit(1)'
+
       - name: Encerrar servidor local
         if: always()
         run: |
