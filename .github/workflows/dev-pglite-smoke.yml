@@ -430,6 +430,164 @@ jobs:
           test "$code" = "200"
           node -e 'const d=require("/tmp/gestconfeita-production-resumed.json");if(d.item?.status!=="em_andamento"||!d.item.startedAt)process.exit(1)'
 
+          # Produção manual com ficha técnica publicada: reserva, consumo real
+          # de ingrediente e entrada do produto acabado no estoque.
+          cat > /tmp/gestconfeita-production-ingredient.json <<'JSON'
+          {
+            "name": "Ingrediente smoke ficha técnica",
+            "kind": "ingrediente",
+            "baseUnitCode": "g",
+            "isActive": true
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-ingredient.json -o /tmp/gestconfeita-production-ingredient-response.json -w '%{http_code}' "$base/api/ingredients")
+          echo "POST /api/ingredients (ficha técnica smoke) -> HTTP $code"
+          test "$code" = "201"
+          ingredient_id=$(node -e 'const d=require("/tmp/gestconfeita-production-ingredient-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-ingredient-stock.json -w '%{http_code}' "$base/api/stock/items?q=Ingrediente%20smoke%20ficha%20t%C3%A9cnica")
+          echo "GET /api/stock/items (ingrediente da ficha) -> HTTP $code"
+          test "$code" = "200"
+          ingredient_stock_id=$(node -e 'const d=require("/tmp/gestconfeita-production-ingredient-stock.json");const x=d.items.find(i=>i.name==="Ingrediente smoke ficha técnica");if(!x||!x.trackStock)process.exit(1);process.stdout.write(x.id)')
+          cat > /tmp/gestconfeita-production-ingredient-entry.json <<JSON
+          {
+            "operationKind": "entrada_manual",
+            "idempotencyKey": "smoke-ficha-entrada-insumo-01",
+            "reasonCode": "correcao_abertura",
+            "lines": [{ "stockItemId": "$ingredient_stock_id", "qty": 2000, "unitCode": "g", "unitCost": 0.05 }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-ingredient-entry.json -o /tmp/gestconfeita-production-ingredient-entry-response.json -w '%{http_code}' "$base/api/stock/operations")
+          echo "POST /api/stock/operations (insumo inicial) -> HTTP $code"
+          test "$code" = "201"
+          cat > /tmp/gestconfeita-production-recipe.json <<JSON
+          {
+            "purpose": "final",
+            "prepMinutes": 30,
+            "ovenMinutes": 40,
+            "restMinutes": 20,
+            "packagingCost": 0,
+            "gasCost": 0,
+            "energyCost": 0,
+            "laborMinutes": 10,
+            "laborRate": 0,
+            "markupPct": 99,
+            "confirmPackagingDuplicate": false,
+            "name": "Ficha smoke produção real",
+            "yieldQty": 10,
+            "yieldUnitCode": "un",
+            "sections": [
+              {
+                "kind": "massa",
+                "title": "Massa",
+                "instructions": "Misturar.",
+                "items": [{ "type": "ingrediente", "ingredientId": "$ingredient_id", "qty": 200, "unitCode": "g" }]
+              },
+              { "kind": "montagem", "title": "Montagem", "instructions": "Montar.", "items": [] }
+            ]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-recipe.json -o /tmp/gestconfeita-production-recipe-response.json -w '%{http_code}' "$base/api/recipes")
+          echo "POST /api/recipes (ficha técnica) -> HTTP $code"
+          test "$code" = "201"
+          recipe_id=$(node -e 'const d=require("/tmp/gestconfeita-production-recipe-response.json");if(!d.id)process.exit(1);process.stdout.write(d.id)')
+          cat > /tmp/gestconfeita-production-publish.json <<'JSON'
+          {}
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-publish.json -o /tmp/gestconfeita-production-published.json -w '%{http_code}' "$base/api/recipes/$recipe_id/publish")
+          echo "POST /api/recipes/[id]/publish -> HTTP $code"
+          test "$code" = "200"
+          recipe_version_id=$(node -e 'const d=require("/tmp/gestconfeita-production-published.json");if(!d.publishedVersionId)process.exit(1);process.stdout.write(d.publishedVersionId)')
+          cat > /tmp/gestconfeita-production-product.json <<'JSON'
+          {
+            "name": "Produto smoke ficha técnica",
+            "status": "ativo",
+            "productType": "produzido",
+            "flavors": [],
+            "variants": [{ "name": "Padrão", "isActive": true, "priceOverride": 10 }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-product.json -o /tmp/gestconfeita-production-product-response.json -w '%{http_code}' "$base/api/products")
+          echo "POST /api/products (produto produzido) -> HTTP $code"
+          test "$code" = "201"
+          variant_id=$(node -e 'const d=require("/tmp/gestconfeita-production-product-response.json");if(!d.variants?.[0]?.id)process.exit(1);process.stdout.write(d.variants[0].id)')
+          cat > /tmp/gestconfeita-production-variant-link.json <<JSON
+          { "productVariantId": "$variant_id", "recipeVersionId": "$recipe_version_id", "scaleFactor": 1, "isPrimary": true }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-variant-link.json -o /tmp/gestconfeita-production-variant-link-response.json -w '%{http_code}' "$base/api/recipes/$recipe_id/variant-links")
+          echo "POST /api/recipes/[id]/variant-links -> HTTP $code"
+          test "$code" = "201"
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-product-stock.json -w '%{http_code}' "$base/api/stock/items?q=Produto%20smoke%20ficha%20t%C3%A9cnica")
+          echo "GET /api/stock/items (produto acabado) -> HTTP $code"
+          test "$code" = "200"
+          product_stock_id=$(node -e 'const d=require("/tmp/gestconfeita-production-product-stock.json");const x=d.items.find(i=>i.name==="Produto smoke ficha técnica");if(!x)process.exit(1);process.stdout.write(x.id)')
+          cat > /tmp/gestconfeita-production-product-policy.json <<'JSON'
+          { "trackStock": true }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X PATCH --data-binary @/tmp/gestconfeita-production-product-policy.json -o /tmp/gestconfeita-production-product-policy-response.json -w '%{http_code}' "$base/api/stock/items/$product_stock_id/policy")
+          echo "PATCH /api/stock/items/[id]/policy -> HTTP $code"
+          test "$code" = "200"
+          cat > /tmp/gestconfeita-production-manual-order.json <<'JSON'
+          {
+            "idempotencyKey": "smoke-ficha-ordem-manual-01",
+            "productVariantId": "__VARIANT_ID__",
+            "qty": 10,
+            "batchIncrement": "exato"
+          }
+          JSON
+          VARIANT_ID="$variant_id" node -e 'const fs=require("fs");const p="/tmp/gestconfeita-production-manual-order.json";fs.writeFileSync(p,fs.readFileSync(p,"utf8").replace("__VARIANT_ID__",process.env.VARIANT_ID))'
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-manual-order.json -o /tmp/gestconfeita-production-manual-order-response.json -w '%{http_code}' "$base/api/production/manual-orders")
+          echo "POST /api/production/manual-orders -> HTTP $code"
+          test "$code" = "201"
+          production_manual_order_id=$(node -e 'const d=require("/tmp/gestconfeita-production-manual-order-response.json");if(d.item?.kind!=="manual_estoque"||Number(d.item.qtyPlanned)!==10||!d.item.id)process.exit(1);process.stdout.write(d.item.id)')
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-manual-order-detail.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id")
+          echo "GET /api/production/orders/[id] (manual com ficha) -> HTTP $code"
+          test "$code" = "200"
+          PRODUCTION_ORDER_ID="$production_manual_order_id" node -e 'const d=require("/tmp/gestconfeita-production-manual-order-detail.json");if(d.item?.id!==process.env.PRODUCTION_ORDER_ID||d.allocations?.length!==1||d.steps?.length<1)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-manual-materials-before.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id/materials")
+          echo "GET /api/production/orders/[id]/materials (antes da execução) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-production-manual-materials-before.json");if(d.items?.length!==1||Number(d.items[0].qtyRequired)!==200||Number(d.items[0].qtyReservedOwn)!==200||Number(d.items[0].qtyConsumed)!==0)process.exit(1)'
+          cat > /tmp/gestconfeita-production-manual-action.json <<'JSON'
+          { "action": "iniciar", "acknowledgeShortage": true, "reason": "Início do smoke com ficha técnica." }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-manual-action.json -o /tmp/gestconfeita-production-manual-started.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id/actions")
+          echo "POST /api/production/orders/[id]/actions (iniciar produção com ficha) -> HTTP $code"
+          test "$code" = "200"
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-manual-steps.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id")
+          echo "GET /api/production/orders/[id] (etapas da ficha) -> HTTP $code"
+          test "$code" = "200"
+          for step_id in $(node -e 'const d=require("/tmp/gestconfeita-production-manual-steps.json");for(const s of d.steps||[])if(!["concluida","ignorada"].includes(s.status))process.stdout.write(s.id+" ")'); do
+            cat > /tmp/gestconfeita-production-step-action.json <<'JSON'
+          { "action": "concluir" }
+          JSON
+            code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-step-action.json -o /tmp/gestconfeita-production-step-response.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id/steps/$step_id/actions")
+            echo "POST /api/production/orders/[id]/steps/[stepId]/actions (concluir etapa) -> HTTP $code"
+            test "$code" = "200"
+          done
+          allocation_id=$(node -e 'const d=require("/tmp/gestconfeita-production-manual-steps.json");if(!d.allocations?.[0]?.id)process.exit(1);process.stdout.write(d.allocations[0].id)')
+          cat > /tmp/gestconfeita-production-manual-complete.json <<JSON
+          {
+            "action": "concluir",
+            "idempotencyKey": "smoke-ficha-concluir-01",
+            "allocations": [{ "allocationId": "$allocation_id", "qtyGood": 10 }]
+          }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-manual-complete.json -o /tmp/gestconfeita-production-manual-completed.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id/actions")
+          echo "POST /api/production/orders/[id]/actions (concluir e consumir insumos) -> HTTP $code"
+          test "$code" = "200"
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-manual-materials-after.json -w '%{http_code}' "$base/api/production/orders/$production_manual_order_id/materials")
+          echo "GET /api/production/orders/[id]/materials (após consumo/saída) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-production-manual-materials-after.json");if(Number(d.items?.[0]?.qtyConsumed)!==200||!Array.isArray(d.consumptions)||!Array.isArray(d.outputs)||d.outputs.length<1)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-ingredient-stock-after.json -w '%{http_code}' "$base/api/stock/items?q=Ingrediente%20smoke%20ficha%20t%C3%A9cnica")
+          echo "GET /api/stock/items (após baixa de insumo) -> HTTP $code"
+          test "$code" = "200"
+          INGREDIENT_STOCK_ID="$ingredient_stock_id" node -e 'const d=require("/tmp/gestconfeita-production-ingredient-stock-after.json");const x=d.items.find(i=>i.id===process.env.INGREDIENT_STOCK_ID);if(!x||Number(x.qtyOnHand)!==1800||Number(x.qtyReserved)!==0)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-production-product-stock-after.json -w '%{http_code}' "$base/api/stock/items?q=Produto%20smoke%20ficha%20t%C3%A9cnica")
+          echo "GET /api/stock/items (após entrada do produto acabado) -> HTTP $code"
+          test "$code" = "200"
+          PRODUCT_STOCK_ID="$product_stock_id" node -e 'const d=require("/tmp/gestconfeita-production-product-stock-after.json");const x=d.items.find(i=>i.id===process.env.PRODUCT_STOCK_ID);if(!x||Number(x.qtyOnHand)!==10)process.exit(1)'
+
           # O sync manual deve reconhecer a demanda existente sem duplicá-la.
           cat > /tmp/gestconfeita-production-sync.json <<JSON
           { "salesOrderId": "$order_id" }
