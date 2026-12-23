@@ -726,6 +726,18 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-before.json -w '%{http_code}' "$base/api/finance/overview")
           echo "GET /api/finance/overview -> HTTP $code"
           test "$code" = "200"
+          # Baseline: etapas anteriores (sinal da encomenda, compra)
+          # já espelharam conta/títulos/baixa no financeiro. As
+          # conferências abaixo são relativas a este baseline e à
+          # conta/título do smoke, nunca a um financeiro vazio.
+          finance_base_balance=$(node -e 'const d=require("/tmp/gestconfeita-finance-overview-before.json");process.stdout.write(String(d.totals.balanceCents))')
+          finance_base_open=$(node -e 'const d=require("/tmp/gestconfeita-finance-overview-before.json");process.stdout.write(String(d.openEntries.length))')
+          finance_base_receivable=$(node -e 'const d=require("/tmp/gestconfeita-finance-overview-before.json");process.stdout.write(String(d.totals.receivableOpenCents))')
+          code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-cash-flow-before.json -w '%{http_code}' "$base/api/finance/cash-flow")
+          echo "GET /api/finance/cash-flow (baseline) -> HTTP $code"
+          test "$code" = "200"
+          finance_base_inflow=$(node -e 'const d=require("/tmp/gestconfeita-finance-cash-flow-before.json");process.stdout.write(String(d.realizedTotals.inflowCents))')
+          echo "Baseline financeiro: saldo=$finance_base_balance titulosAbertos=$finance_base_open receberAberto=$finance_base_receivable entradasRealizadas=$finance_base_inflow"
           finance_today=$(TZ=America/Recife date +%F)
           echo "Data de competência do smoke (America/Recife): $finance_today"
 
@@ -761,14 +773,24 @@ jobs:
           echo "POST /api/finance/settlements -> HTTP $code"
           test "$code" = "201"
           finance_settlement_id=$(node -e 'const d=require("/tmp/gestconfeita-finance-settlement-response.json");if(!d.settlement?.id)process.exit(1);process.stdout.write(d.settlement.id)')
+          # Idempotência: repetir título e baixa com as mesmas chaves
+          # devolve os mesmos registros (replayed), sem duplicar.
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-entry.json -o /tmp/gestconfeita-finance-entry-replay.json -w '%{http_code}' "$base/api/finance/entries")
+          echo "POST /api/finance/entries (replay idempotente) -> HTTP $code"
+          test "$code" = "200"
+          FINANCE_ENTRY_ID="$finance_entry_id" node -e 'const d=require("/tmp/gestconfeita-finance-entry-replay.json");if(d.replayed!==true||d.entry?.id!==process.env.FINANCE_ENTRY_ID)process.exit(1)'
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-settlement.json -o /tmp/gestconfeita-finance-settlement-replay.json -w '%{http_code}' "$base/api/finance/settlements")
+          echo "POST /api/finance/settlements (replay idempotente) -> HTTP $code"
+          test "$code" = "200"
+          FINANCE_SETTLEMENT_ID="$finance_settlement_id" node -e 'const d=require("/tmp/gestconfeita-finance-settlement-replay.json");if(d.replayed!==true||d.settlement?.id!==process.env.FINANCE_SETTLEMENT_ID)process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-after.json -w '%{http_code}' "$base/api/finance/overview")
           echo "GET /api/finance/overview (após baixa) -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-finance-overview-after.json");console.log("Finance overview após baixa:",JSON.stringify({totals:d.totals,accounts:d.accounts?.map(a=>({name:a.name,balanceCents:a.balanceCents,openingBalanceCents:a.openingBalanceCents,totalInCents:a.totalInCents,totalOutCents:a.totalOutCents})),openEntries:d.openEntries?.map(e=>({description:e.description,amountCents:e.amountCents,allocatedCents:e.allocatedCents,openCents:e.openCents,status:e.status}))}));if(Number(d.totals?.balanceCents)!==25000||d.openEntries?.length!==0)process.exit(1)'
+          FINANCE_ACCOUNT_ID="$finance_account_id" FINANCE_ENTRY_ID="$finance_entry_id" FINANCE_BASE_BALANCE="$finance_base_balance" FINANCE_BASE_OPEN="$finance_base_open" FINANCE_BASE_RECEIVABLE="$finance_base_receivable" node -e 'const d=require("/tmp/gestconfeita-finance-overview-after.json");console.log("Finance overview após baixa:",JSON.stringify({totals:d.totals,accounts:d.accounts?.map(a=>({name:a.name,balanceCents:a.balanceCents,openingBalanceCents:a.openingBalanceCents,totalInCents:a.totalInCents,totalOutCents:a.totalOutCents})),openEntries:d.openEntries?.map(e=>({description:e.description,amountCents:e.amountCents,allocatedCents:e.allocatedCents,openCents:e.openCents,status:e.status}))}));const acc=d.accounts.find(a=>a.id===process.env.FINANCE_ACCOUNT_ID);if(!acc||acc.openingBalanceCents!==5000||acc.balanceCents!==25000||acc.totalInCents!==20000||acc.totalOutCents!==0)process.exit(1);if(d.totals.balanceCents!==Number(process.env.FINANCE_BASE_BALANCE)+25000)process.exit(1);if(d.openEntries.length!==Number(process.env.FINANCE_BASE_OPEN))process.exit(1);if(d.openEntries.some(e=>e.id===process.env.FINANCE_ENTRY_ID))process.exit(1);if(d.totals.receivableOpenCents!==Number(process.env.FINANCE_BASE_RECEIVABLE))process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-cash-flow.json -w '%{http_code}' "$base/api/finance/cash-flow")
           echo "GET /api/finance/cash-flow -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-finance-cash-flow.json");if(Number(d.realizedTotals?.inflowCents)!==20000||Number(d.balanceCents)!==25000)process.exit(1)'
+          FINANCE_BASE_BALANCE="$finance_base_balance" FINANCE_BASE_INFLOW="$finance_base_inflow" node -e 'const d=require("/tmp/gestconfeita-finance-cash-flow.json");if(d.realizedTotals?.inflowCents!==Number(process.env.FINANCE_BASE_INFLOW)+20000||d.balanceCents!==Number(process.env.FINANCE_BASE_BALANCE)+25000)process.exit(1)'
 
           cat > /tmp/gestconfeita-finance-reverse.json <<'JSON'
           { "reason": "Estorno smoke PGlite", "idempotencyKey": "smoke-finance-reverse-01" }
@@ -776,10 +798,15 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-reverse.json -o /tmp/gestconfeita-finance-reverse-response.json -w '%{http_code}' "$base/api/finance/settlements/$finance_settlement_id/reverse")
           echo "POST /api/finance/settlements/[id]/reverse -> HTTP $code"
           test "$code" = "201"
+          finance_reversal_id=$(node -e 'const d=require("/tmp/gestconfeita-finance-reverse-response.json");if(!d.settlement?.id)process.exit(1);process.stdout.write(d.settlement.id)')
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-finance-reverse.json -o /tmp/gestconfeita-finance-reverse-replay.json -w '%{http_code}' "$base/api/finance/settlements/$finance_settlement_id/reverse")
+          echo "POST /api/finance/settlements/[id]/reverse (replay idempotente) -> HTTP $code"
+          test "$code" = "200"
+          FINANCE_REVERSAL_ID="$finance_reversal_id" node -e 'const d=require("/tmp/gestconfeita-finance-reverse-replay.json");if(d.replayed!==true||d.settlement?.id!==process.env.FINANCE_REVERSAL_ID)process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-reversed.json -w '%{http_code}' "$base/api/finance/overview")
           echo "GET /api/finance/overview (após estorno) -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-finance-overview-reversed.json");if(Number(d.totals?.balanceCents)!==5000||d.openEntries?.length!==1)process.exit(1)'
+          FINANCE_ACCOUNT_ID="$finance_account_id" FINANCE_ENTRY_ID="$finance_entry_id" FINANCE_BASE_BALANCE="$finance_base_balance" FINANCE_BASE_OPEN="$finance_base_open" node -e 'const d=require("/tmp/gestconfeita-finance-overview-reversed.json");const acc=d.accounts.find(a=>a.id===process.env.FINANCE_ACCOUNT_ID);if(!acc||acc.balanceCents!==5000||acc.totalInCents!==20000||acc.totalOutCents!==20000)process.exit(1);if(d.totals.balanceCents!==Number(process.env.FINANCE_BASE_BALANCE)+5000)process.exit(1);if(d.openEntries.length!==Number(process.env.FINANCE_BASE_OPEN)+1)process.exit(1);const entry=d.openEntries.find(e=>e.id===process.env.FINANCE_ENTRY_ID);if(!entry||entry.openCents!==20000||entry.allocatedCents!==0||entry.status!=="aberto")process.exit(1)'
 
       - name: Encerrar servidor local
         if: always()
