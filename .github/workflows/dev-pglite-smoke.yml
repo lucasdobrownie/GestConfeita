@@ -399,6 +399,31 @@ jobs:
           test "$code" = "200"
           PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-order-replay.json");if(!d.replayed||d.items?.length!==1||d.items[0].item?.id!==process.env.PRODUCTION_ORDER_ID)process.exit(1)'
 
+          # Ciclo operacional da ordem: iniciar, pausar e retomar.
+          cat > /tmp/gestconfeita-production-action.json <<'JSON'
+          { "action": "iniciar", "idempotencyKey": "smoke-iniciar-producao-01", "acknowledgeShortage": true, "reason": "Início controlado do smoke PGlite." }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-action.json -o /tmp/gestconfeita-production-started.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/actions")
+          echo "POST /api/production/orders/[id]/actions (iniciar) -> HTTP $code"
+          test "$code" = "200"
+          PRODUCTION_ORDER_ID="$production_order_id" node -e 'const d=require("/tmp/gestconfeita-production-started.json");if(d.item?.id!==process.env.PRODUCTION_ORDER_ID||d.item.status!=="em_andamento"||d.allocations?.[0]?.status!=="em_producao")process.exit(1)'
+
+          cat > /tmp/gestconfeita-production-action.json <<'JSON'
+          { "action": "pausar", "idempotencyKey": "smoke-pausar-producao-01", "reason": "Pausa controlada do smoke PGlite." }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-action.json -o /tmp/gestconfeita-production-paused.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/actions")
+          echo "POST /api/production/orders/[id]/actions (pausar) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-production-paused.json");if(d.item?.status!=="pausada"||!d.item.pausedAt)process.exit(1)'
+
+          cat > /tmp/gestconfeita-production-action.json <<'JSON'
+          { "action": "retomar", "idempotencyKey": "smoke-retomar-producao-01", "reason": "Retomada controlada do smoke PGlite." }
+          JSON
+          code=$(curl -sS -H "Origin: $origin" -H "Content-Type: application/json" -X POST --data-binary @/tmp/gestconfeita-production-action.json -o /tmp/gestconfeita-production-resumed.json -w '%{http_code}' "$base/api/production/orders/$production_order_id/actions")
+          echo "POST /api/production/orders/[id]/actions (retomar) -> HTTP $code"
+          test "$code" = "200"
+          node -e 'const d=require("/tmp/gestconfeita-production-resumed.json");if(d.item?.status!=="em_andamento"||!d.item.startedAt)process.exit(1)'
+
           # O sync manual deve reconhecer a demanda existente sem duplicá-la.
           cat > /tmp/gestconfeita-production-sync.json <<JSON
           { "salesOrderId": "$order_id" }
