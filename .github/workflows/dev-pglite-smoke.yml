@@ -835,6 +835,13 @@ jobs:
               "name": "Orçamento para cancelamento smoke",
               "quantity": 1,
               "unitPrice": 80
+            }, {
+              "clientKey": "smoke-cancelamento-adicional",
+              "parentClientKey": "smoke-cancelamento",
+              "itemKind": "adicional",
+              "name": "Topo personalizado smoke",
+              "quantity": 1,
+              "unitPrice": 12
             }]
           }
           JSON
@@ -894,7 +901,7 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-duplicate-detail.json -w '%{http_code}' "$base/api/sales/orders/$duplicate_order_id")
           echo "GET /api/sales/orders/[id] (rascunho duplicado) -> HTTP $code"
           test "$code" = "200"
-          DUPLICATE_ORDER_ID="$duplicate_order_id" CANCEL_ORDER_ID="$cancel_order_id" node -e 'const d=require("/tmp/gestconfeita-duplicate-detail.json");if(d.id!==process.env.DUPLICATE_ORDER_ID||d.status!=="orcamento_rascunho"||d.documentKind!=="orcamento"||d.quoteLabel!==null||d.orderLabel!==null||d.duplicatedFromId!==process.env.CANCEL_ORDER_ID||!Array.isArray(d.items)||d.items.length!==1||d.items[0].name!=="Orçamento para cancelamento smoke")process.exit(1)'
+          DUPLICATE_ORDER_ID="$duplicate_order_id" CANCEL_ORDER_ID="$cancel_order_id" node -e 'const d=require("/tmp/gestconfeita-duplicate-detail.json");if(d.id!==process.env.DUPLICATE_ORDER_ID||d.status!=="orcamento_rascunho"||d.documentKind!=="orcamento"||d.quoteLabel!==null||d.orderLabel!==null||d.duplicatedFromId!==process.env.CANCEL_ORDER_ID||!Array.isArray(d.items)||d.items.length!==2||d.items[0].name!=="Orçamento para cancelamento smoke"||d.items[1].name!=="Topo personalizado smoke"||d.items[1].parentItemId!==d.items[0].id)process.exit(1)'
 
       - name: Encerrar servidor local
         if: always()
