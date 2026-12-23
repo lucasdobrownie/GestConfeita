@@ -764,7 +764,7 @@ jobs:
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-overview-after.json -w '%{http_code}' "$base/api/finance/overview")
           echo "GET /api/finance/overview (após baixa) -> HTTP $code"
           test "$code" = "200"
-          node -e 'const d=require("/tmp/gestconfeita-finance-overview-after.json");if(Number(d.totals?.balanceCents)!==25000||d.openEntries?.length!==0)process.exit(1)'
+          node -e 'const d=require("/tmp/gestconfeita-finance-overview-after.json");console.log("Finance overview após baixa:",JSON.stringify({totals:d.totals,accounts:d.accounts?.map(a=>({name:a.name,balanceCents:a.balanceCents,openingBalanceCents:a.openingBalanceCents,totalInCents:a.totalInCents,totalOutCents:a.totalOutCents})),openEntries:d.openEntries?.map(e=>({description:e.description,amountCents:e.amountCents,allocatedCents:e.allocatedCents,openCents:e.openCents,status:e.status}))}));if(Number(d.totals?.balanceCents)!==25000||d.openEntries?.length!==0)process.exit(1)'
           code=$(curl -sS -H "Origin: $origin" -H "Accept: application/json" -o /tmp/gestconfeita-finance-cash-flow.json -w '%{http_code}' "$base/api/finance/cash-flow")
           echo "GET /api/finance/cash-flow -> HTTP $code"
           test "$code" = "200"
