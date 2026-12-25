@@ -194,7 +194,9 @@ export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConf
     }
   }
   return {
-    connectionString: url,
+    // sslmode na URI vence a opção ssl do pg e descarta a CA:
+    // removido aqui, TLS verificado vem de ssl:{ca} abaixo.
+    connectionString: (() => { const u = new URL(url); u.searchParams.delete("sslmode"); return u.toString(); })(),
     ssl,
     poolMax,
     connectionTimeoutMillis: 5_000,
