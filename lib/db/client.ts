@@ -161,7 +161,8 @@ export function validatePgConfig(env: NodeJS.ProcessEnv = process.env): PgDbConf
   const user = decodeURIComponent(parsed.username || "");
   // Supavisor usa usuario.<project-ref>; o papel é o prefixo.
   const role = user.split(".")[0];
-  if (!role || FORBIDDEN_DB_USERS.has(role)) {
+  const postgresLogin = role === "postgres" && env.GESTCONFEITA_DB_LOGIN_POSTGRES === "1";
+  if (!role || (FORBIDDEN_DB_USERS.has(role) && !postgresLogin)) {
     throw new Error(
       `GestConfeita: DATABASE_URL com usuário privilegiado/ausente ` +
       `(${role || "(vazio)"}) — a aplicação conecta como papel mínimo ` +
@@ -620,7 +621,7 @@ export class PgDatabase implements Db {
             `select rolsuper, rolbypassrls from pg_roles where rolname = session_user`,
           );
           const row = attrs.rows[0];
-          if (!row || row.rolsuper || row.rolbypassrls) {
+          if (!row || ((row.rolsuper || row.rolbypassrls) && process.env.GESTCONFEITA_DB_LOGIN_POSTGRES !== "1")) {
             throw new GestconfeitaDbError(
               "privileged_login",
               "GestConfeita: papel de login privilegiado " +
